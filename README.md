@@ -85,8 +85,12 @@ Setup, the dev Docker image, tests and lint/format are in
 
 ## links
 
-- docker hub: [yieldtoben/roborally](https://hub.docker.com/r/yieldtoben/roborally)
-- github: [ben-morin/roborally](https://github.com/ben-morin/roborally)
+[![GitHub repo](https://img.shields.io/badge/github-repo-blue?logo=github)](https://github.com/ben-morin/roborally)
+[![GitHub Release](https://img.shields.io/github/v/release/ben-morin/roborally)](https://github.com/ben-morin/roborally/releases/latest)
+[![GitHub last commit (branch)](https://img.shields.io/github/last-commit/ben-morin/roborally/main)](https://github.com/ben-morin/roborally)
+[![GitHub branch check suites](https://img.shields.io/github/check-suites/ben-morin/roborally/main)](https://github.com/ben-morin/roborally)
+[![Docker repo](https://img.shields.io/badge/dockerhub-repo-6172FF?logo=docker&logoColor=white)](https://hub.docker.com/r/yieldtoben/roborally)
+[![Docker pulls](https://img.shields.io/docker/pulls/yieldtoben/roborally?color=6172FF)](https://hub.docker.com/r/yieldtoben/roborally)
 
 ## license
 
