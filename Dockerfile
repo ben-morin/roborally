@@ -14,10 +14,6 @@ ENV METEOR_WATCH_FORCE_POLLING=true
 
 ENV CXXFLAGS=-std=gnu++17
 
-# mizzao:timesync bundles a test-only puppeteer, and Meteor 3.6's npm runs its install script
-# in the bundle rebuild: it downloads Chrome on amd64 and fails on arm64, which has none.
-ENV PUPPETEER_SKIP_DOWNLOAD=true
-
 COPY .meteor/release /tmp/meteor-release
 RUN METEOR_RELEASE="$(tr -d '[:space:]' < /tmp/meteor-release | sed 's/^METEOR@//')" \
     && echo "Installing Meteor ${METEOR_RELEASE} (from .meteor/release)" \
