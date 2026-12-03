@@ -14,7 +14,7 @@ standard-minifier-js@3.3.0    # JS minifier run for production mode
 shell-server@0.7.2            # Server-side component of the `meteor shell` command
 
 mizzao:user-status@2.0.0-rc.2
-mizzao:timesync@1.0.0-beta.2
+mizzao:timesync@1.0.1
 
 email@3.2.1
 

@@ -40,7 +40,7 @@ meteor@2.3.2
 meteor-base@1.5.2
 minifier-js@3.3.2
 minimongo@2.2.2
-mizzao:timesync@1.0.0
+mizzao:timesync@1.0.1
 mizzao:user-status@2.0.0
 modern-browsers@0.2.4
 modules@0.20.3
