@@ -17,6 +17,7 @@ import {
 import type { AdminGameDoc, AdminPlayerDoc, GameStatus } from '../../lib/adminGames.ts';
 import { Loading } from '../layout/Loading.tsx';
 import { RelativeTime } from '../layout/RelativeTime.tsx';
+import { RoundsTag } from '../game/RoundsTag.tsx';
 import { UserName } from '../users/UserName.tsx';
 import { AdminGames, AdminPlayers } from './AdminGames.ts';
 import { AdminUsers } from './AdminUsers.ts';
@@ -182,7 +183,10 @@ export function AdminGameList({ loading, selectedId, onSelect }: AdminGameListPr
                     }}
                   >
                     <div className="min-w-0 text-left">
-                      <div className={NAME}>{game.name}</div>
+                      <div className="flex min-w-0 items-center">
+                        <div className={NAME}>{game.name}</div>
+                        <RoundsTag game={game} />
+                      </div>
                       <div className={SUB}>
                         {game.boardName} · <UserName userId={game.userId} name={game.author} />
                       </div>

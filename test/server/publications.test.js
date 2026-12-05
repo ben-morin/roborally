@@ -454,6 +454,8 @@ describe('adminGames', () => {
       boardName: 'default',
       min_player: 1,
       max_player: 8,
+      timedRounds: false,
+      roundSeconds: 30,
       lastStepAt: new Date(2000),
       resumeAttempts: 1,
     });

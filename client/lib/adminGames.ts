@@ -15,6 +15,8 @@ export interface AdminGameDoc {
   boardName: string;
   min_player: number;
   max_player: number;
+  timedRounds: boolean;
+  roundSeconds: number;
   lastStepAt?: Date | null;
   resumeAttempts?: number;
   winner?: string;

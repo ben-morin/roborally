@@ -9,6 +9,7 @@ import type { GameDoc } from '../../../collections/games.ts';
 import { paths } from '../routes.ts';
 import { RelativeTime } from '../layout/RelativeTime.tsx';
 import { UserName } from '../users/UserName.tsx';
+import { RoundsTag } from './RoundsTag.tsx';
 
 // `{winner: null}` is Mongo's "null or missing", so a game in progress counts as open until
 // it ends. The two assertions record that: GameDoc types `winner` as an optional string, so
@@ -22,9 +23,6 @@ const ROW =
   'flex items-baseline justify-between gap-4 rounded-control bg-raised px-4 py-3 text-white hover:bg-raised-hover hover:text-teal';
 const TITLE = 'text-lg font-semibold';
 const META = 'text-sm text-muted';
-// Its own color, so the row's hover teal stays on the name.
-const ROUNDS_TAG =
-  'ml-2 inline-flex h-[22px] items-center rounded-full border border-line px-2 text-xs font-semibold whitespace-nowrap text-muted';
 const EMPTY = 'text-base text-muted';
 
 interface GameRowsProps {
@@ -43,12 +41,7 @@ function GameRows({ games, meta, showRounds = false }: GameRowsProps) {
           <Link className={ROW} to={paths.lobby(game._id)}>
             <span className={TITLE}>
               {game.name}
-              {showRounds && game.timedRounds && (
-                <span className={ROUNDS_TAG} title={`${game.roundSeconds}-second rounds`}>
-                  <span aria-hidden="true">{game.roundSeconds}s</span>
-                  <span className="sr-only">{game.roundSeconds}-second rounds</span>
-                </span>
-              )}
+              {showRounds && <RoundsTag game={game} />}
             </span>
             <span className={META}>{meta(game)}</span>
           </Link>

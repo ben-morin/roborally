@@ -63,6 +63,9 @@ describe('Add user', () => {
 
     expect(router.state.location.search).toBe('?user=new');
     expect(screen.getByRole('form', { name: 'Add user' })).toBeVisible();
+    expect(screen.getByRole('heading', { level: 2, name: /Add user/ })).toHaveTextContent(
+      /^Add userNew user$/
+    );
     expect(screen.getByLabelText('Username')).toHaveAttribute('maxlength', '20');
     expect(screen.getByLabelText('Password')).toHaveAttribute('maxlength', '256');
   });

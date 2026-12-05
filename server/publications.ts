@@ -97,6 +97,8 @@ const ADMIN_GAME_FIELDS = {
   boardName: 1,
   min_player: 1,
   max_player: 1,
+  timedRounds: 1,
+  roundSeconds: 1,
   lastStepAt: 1,
   resumeAttempts: 1,
   winner: 1,

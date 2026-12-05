@@ -49,6 +49,8 @@ function game(fields: Partial<AdminGameDoc> = {}): AdminGameDoc {
     boardName: 'checkmate',
     min_player: 1,
     max_player: 8,
+    timedRounds: false,
+    roundSeconds: 30,
     lastStepAt: new Date(Date.now() - 5 * MINUTE),
     ...fields,
   };
@@ -100,14 +102,25 @@ describe('the game panel', () => {
   it('shows a running game: board, owner, turn, phase and last move', async () => {
     await openOn(game());
 
+    // The kind under the name, above the rule.
+    expect(screen.getByRole('heading', { level: 2, name: /Friday Race/ })).toHaveTextContent(
+      /^Friday RaceGame$/
+    );
     expect(facts()).toEqual({
       State: 'Live',
       Board: 'checkmate',
+      'Timed rounds': 'Off',
       Owner: 'ann',
       Created: '1 hour ago',
       Turn: '4 · play, lasers',
       'Last move': '5 minutes ago',
     });
+  });
+
+  it("shows the round length of a timed game, in the lobby's words", async () => {
+    await openOn(game({ timedRounds: true, roundSeconds: 60 }));
+
+    expect(facts()).toMatchObject({ 'Timed rounds': '60 seconds' });
   });
 
   it('shows a parked game and its failed replays', async () => {
@@ -126,6 +139,7 @@ describe('the game panel', () => {
     expect(facts()).toEqual({
       State: 'Waiting',
       Board: 'checkmate',
+      'Timed rounds': 'Off',
       Owner: 'ann',
       Created: '1 hour ago',
     });

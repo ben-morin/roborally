@@ -32,6 +32,8 @@ function game(fields: Partial<AdminGameDoc> & { _id: string; name: string }): Ad
     boardName: 'checkmate',
     min_player: 1,
     max_player: 8,
+    timedRounds: false,
+    roundSeconds: 30,
     lastStepAt: new Date(Date.now() - 5 * MINUTE),
     ...fields,
   };
@@ -131,6 +133,20 @@ describe('the game list', () => {
     expect(within(row('stuck')).getByText('Parked')).toBeVisible();
     expect(within(row('won')).getByText('Ended')).toBeVisible();
     expect(within(row('stuck')).getByText('ann').parentElement).toHaveTextContent('exchange · ann');
+  });
+
+  it('marks a timed game beside its name, whatever its state, and an untimed one not', async () => {
+    await AdminGames.updateAsync('won', { $set: { timedRounds: true, roundSeconds: 90 } });
+    await AdminGames.updateAsync('lobby', { $set: { timedRounds: true, roundSeconds: 60 } });
+    await open();
+
+    const tag = (id: string) => row(id).querySelector('[title$="-second rounds"]');
+    expect(tag('won')).toHaveTextContent('90s');
+    expect(tag('won')).toHaveAttribute('title', '90-second rounds');
+    expect(tag('lobby')).toHaveTextContent('60s');
+    expect(tag('race')).toBeNull();
+    // Beside the name, not in it: the name stays the game's own.
+    expect(names()).toEqual(['Lobby', 'Race', 'Stuck', 'Won', 'Abandoned']);
   });
 
   it('says who is here in a running game, and when it last moved', async () => {

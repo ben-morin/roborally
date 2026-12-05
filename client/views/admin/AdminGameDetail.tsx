@@ -26,6 +26,8 @@ import { StatusPill } from './StatusPill.tsx';
 import { WonBy } from './WonBy.tsx';
 
 const EYEBROW = 'mb-2 block text-xs font-semibold tracking-[.08em] text-muted uppercase';
+// The eyebrow's look under the panel's title, saying what kind of thing the title names.
+const KIND = 'mt-1 block text-xs font-semibold tracking-[.08em] text-muted uppercase';
 const SECTION = 'mt-7 text-left';
 const FACTS = 'm-0 grid grid-cols-[max-content_1fr] items-center gap-x-4 gap-y-2 text-sm';
 const TERM = 'text-muted';
@@ -97,6 +99,8 @@ export function AdminGameDetail({ game, onDeleted }: AdminGameDetailProps) {
 
   const facts: [string, ReactNode][] = [
     ['Board', game.boardName],
+    // The lobby's own wording for the option.
+    ['Timed rounds', game.timedRounds ? `${game.roundSeconds} seconds` : 'Off'],
     ['Owner', <UserName userId={game.userId} name={game.author} />],
     ['Created', <RelativeTime timestamp={game.submitted} />],
   ];
@@ -120,8 +124,8 @@ export function AdminGameDetail({ game, onDeleted }: AdminGameDetailProps) {
   return (
     <div className="text-left">
       <h2 className="mt-0 mb-0 text-center">
-        <span className={EYEBROW}>Game</span>
         <span className="block truncate text-2xl">{game.name}</span>
+        <span className={KIND}>Game</span>
       </h2>
       <hr className="star-well mt-3 mb-2" />
 

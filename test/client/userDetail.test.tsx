@@ -91,6 +91,8 @@ describe('the detail panel', () => {
     await open('ann');
 
     expect(screen.getByRole('heading', { name: /ann/ })).toBeVisible();
+    // The kind under the name, above the rule.
+    expect(screen.getByRole('heading', { level: 2, name: /ann/ })).toHaveTextContent(/^annUser$/);
     expect(screen.getByLabelText('Username')).toHaveValue('ann');
     expect(screen.getByLabelText('Email')).toHaveValue('ann@example.com');
     expect(screen.getByLabelText('Email verified')).not.toBeChecked();
@@ -136,6 +138,14 @@ describe('the detail panel', () => {
     expect(accountsHooks().passwordsSet).toEqual([{ userId: 'ann', password: 'secret1' }]);
     expect(screen.getByLabelText('New password')).toHaveValue('');
     expect(modalConfirm).not.toHaveBeenCalled();
+  });
+
+  it('says so under the name when the picked user is the admin', async () => {
+    await open('admin');
+
+    expect(screen.getByRole('heading', { level: 2, name: /admin/ })).toHaveTextContent(
+      /^adminUser — you$/
+    );
   });
 
   it('asks before an admin sets their own password, since it signs them out', async () => {

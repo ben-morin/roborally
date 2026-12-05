@@ -9,6 +9,8 @@ import { modalAlert } from '../../helper/modalDialogs.ts';
 import { validateUsername } from '../../lib/accounts.ts';
 
 const EYEBROW = 'mb-2 block text-xs font-semibold tracking-[.08em] text-muted uppercase';
+// The eyebrow's look under the panel's title, saying what kind of thing the title names.
+const KIND = 'mt-1 block text-xs font-semibold tracking-[.08em] text-muted uppercase';
 const INPUT =
   'block h-10 w-full rounded-control border border-white/16 bg-raised px-3 text-sm text-white placeholder:text-muted focus:border-teal focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal';
 const NOTE = 'mt-2 mb-0 text-xs text-muted';
@@ -58,8 +60,8 @@ export function AddUserForm({ mailAvailable, onCreated, onCancel }: AddUserFormP
   return (
     <form className="text-left" onSubmit={onSubmit} aria-label="Add user">
       <h2 className="mt-0 mb-0 text-center">
-        <span className={EYEBROW}>New user</span>
         <span className="block text-2xl">Add user</span>
+        <span className={KIND}>New user</span>
       </h2>
       <hr className="star-well mt-3 mb-7" />
 
