@@ -85,7 +85,7 @@ function phaseLabel(game: Game, player: Player | undefined, userId: string | nul
       if (!player) return 'Players thinking';
       if (player.lives <= 0) return 'No archives';
       if (player.isPoweredDown()) return 'Powered down';
-      return 'Pick your cards';
+      return 'Program cards';
     case GameState.PHASE.PLAY:
       switch (game.playPhase) {
         case GameState.PLAY_PHASE.IDLE:
@@ -107,13 +107,9 @@ function phaseLabel(game: Game, player: Player | undefined, userId: string | nul
     case GameState.PHASE.RESPAWN:
       switch (game.respawnPhase) {
         case GameState.RESPAWN_PHASE.CHOOSE_POSITION:
-          return game.respawnUserId === userId
-            ? 'Choose position'
-            : 'Waiting for destroyed bots to reenter';
+          return game.respawnUserId === userId ? 'Choose POS' : 'Bots reentering';
         case GameState.RESPAWN_PHASE.CHOOSE_DIRECTION:
-          return game.respawnUserId === userId
-            ? 'Choose direction'
-            : 'Waiting for destroyed bots to reenter';
+          return game.respawnUserId === userId ? 'Choose DIR' : 'Bots reentering';
       }
       break;
   }

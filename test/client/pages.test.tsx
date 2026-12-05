@@ -143,7 +143,7 @@ describe('the pages', () => {
     expect(document.querySelector('.panel-tight')).toContainElement(
       document.getElementById('board')
     );
-    expect(rightPanel()).toContainElement(screen.getByRole('heading', { name: 'Pick your cards' }));
+    expect(rightPanel()).toContainElement(screen.getByRole('heading', { name: 'Program cards' }));
     expect(rightPanel()).toContainElement(screen.getByRole('heading', { name: 'Chat' }));
     expect(panels()).toHaveLength(3);
   });

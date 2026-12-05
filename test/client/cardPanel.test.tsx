@@ -122,12 +122,12 @@ describe('the heading', () => {
   });
 
   describe('during programming', () => {
-    it('tells a live player to pick cards', async () => {
+    it('tells a live player to program cards', async () => {
       await seat();
 
       renderAt(<CardPanel />);
 
-      expect(heading()).toHaveTextContent('Pick your cards');
+      expect(heading()).toHaveTextContent('Program cards');
     });
 
     it('says "No archives" once the player is out of lives', async () => {
@@ -169,8 +169,8 @@ describe('the heading', () => {
 
   describe('during respawn', () => {
     it.each([
-      [GameState.RESPAWN_PHASE.CHOOSE_POSITION, 'Choose position'],
-      [GameState.RESPAWN_PHASE.CHOOSE_DIRECTION, 'Choose direction'],
+      [GameState.RESPAWN_PHASE.CHOOSE_POSITION, 'Choose POS'],
+      [GameState.RESPAWN_PHASE.CHOOSE_DIRECTION, 'Choose DIR'],
     ])('prompts the respawning player: %s', async (respawnPhase, label) => {
       await seat({
         game: { gamePhase: GameState.PHASE.RESPAWN, respawnPhase, respawnUserId: 'me' },
@@ -192,7 +192,7 @@ describe('the heading', () => {
 
       renderAt(<CardPanel />);
 
-      expect(heading()).toHaveTextContent('Waiting for destroyed bots to reenter');
+      expect(heading()).toHaveTextContent('Bots reentering');
     });
   });
 });

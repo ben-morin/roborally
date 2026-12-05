@@ -165,7 +165,7 @@ test('a new player signs up, creates a game and plays a register', async ({ page
     await expect(page.locator('#board')).toBeVisible();
     await expect(page.locator('.robot.r0')).toBeVisible();
     // Dealing is ~0.5 s of server-side sleeps before the program phase opens.
-    await expect(page.locator('.right-panel h3', { hasText: 'Pick your cards' })).toBeVisible();
+    await expect(page.locator('.right-panel h3', { hasText: 'Program cards' })).toBeVisible();
 
     // The two stylesheet layers that only apply once a board is on screen.
     // game.css positions the board; `--tile-size` is then set on it by board.js from
