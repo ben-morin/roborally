@@ -8,6 +8,7 @@ import type { Mongo } from 'meteor/mongo';
 import { useFind, useTracker } from 'meteor/react-meteor-data';
 import { BoardBox } from '../../../both/board_box.ts';
 import { CardLogic } from '../../../both/cardlogic.ts';
+import { clockSeconds } from '../../../both/clock.ts';
 import { GameLogic } from '../../../both/gamelogic.ts';
 import { GameState } from '../../../both/gamestate.ts';
 import {
@@ -23,6 +24,8 @@ import type { Game } from '../../../collections/games.ts';
 import { Players } from '../../../collections/players.ts';
 import type { Player, PlayerDoc } from '../../../collections/players.ts';
 import { addUIData } from '../../lib/cardUI.ts';
+import { countdownState, pillUrgent } from '../../lib/countdown.ts';
+import type { Countdown } from '../../lib/countdown.ts';
 import { firstEmptySlot, nextEmptySlot } from '../../lib/slots.ts';
 import { modalAlert } from '../../helper/modalDialogs.ts';
 import { useRouteParam } from '../useRouteParam.ts';
@@ -57,6 +60,12 @@ const TIMER_PILL =
   'inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-full px-2.5 font-display text-sm font-bold tabular-nums';
 const TIMER_CALM = 'bg-raised text-teal';
 const TIMER_URGENT = 'animate-timer-pulse bg-heart text-white';
+const TIMER_ON_DARK_RED = 'bg-heart text-white';
+// The heart red is the bright red panel's own red, so the pill there takes the dark red.
+const TIMER_URGENT_ON_RED = 'animate-timer-pulse bg-countdown text-white';
+// Outlined and muted, so it reads as a fact about the game, not a live reading like the pill.
+const ROUNDS_TAG =
+  'inline-flex h-[22px] shrink-0 items-center rounded-full border border-line px-2.5 text-xs font-semibold whitespace-nowrap text-muted';
 const GRID = 'mt-2 grid grid-cols-5 gap-1.5';
 
 /** The heading. The template's `gameState` helper, switch for switch. */
@@ -111,11 +120,21 @@ function phaseLabel(game: Game, player: Player | undefined, userId: string | nul
  * Seconds left on the programming timer at `now`, 0 when it is not running. Clamped at
  * the top as well: `now` is a state value that only advances while the timer runs, so
  * the first render after the server starts it can read a clock from before the start.
+ * Outside PROGRAM there is no clock, whatever `timer` says: a game that ended mid-round
+ * before the end cleared it still carries `timer: 1`.
  */
 function secondsLeft(game: Game, now: number) {
+  if (game.gamePhase !== GameState.PHASE.PROGRAM) return 0;
   if (game.timer !== 1 || !game.timerStartedAt) return 0;
   const elapsed = (now - new Date(game.timerStartedAt).getTime()) / 1000;
-  return Math.min(GameLogic.TIMER, Math.max(0, GameLogic.TIMER - Math.floor(elapsed)));
+  const length = clockSeconds(game);
+  return Math.min(length, Math.max(0, length - Math.floor(elapsed)));
+}
+
+function timerPillClass(countdown: Countdown, urgent: boolean) {
+  if (countdown === 'urgent') return TIMER_URGENT_ON_RED;
+  if (urgent) return TIMER_URGENT;
+  return countdown === 'running' ? TIMER_ON_DARK_RED : TIMER_CALM;
 }
 
 // The power symbol stands in for the words "power down", which leaves the button a verb
@@ -173,7 +192,7 @@ export function CardPanel() {
   // turn's program phase. Not state: nothing renders differently for it.
   const autoSubmitted = useRef(false);
 
-  const timerRunning = game?.timer === 1;
+  const timerRunning = game?.timer === 1 && game.gamePhase === GameState.PHASE.PROGRAM;
   useEffect(() => {
     if (!timerRunning) return;
     const tick = () => setNow(Date.now());
@@ -191,7 +210,8 @@ export function CardPanel() {
   const submitted = player?.submitted ?? false;
   useEffect(() => {
     if (!game) return;
-    if (game.timer !== 0) {
+    // `playCards` refuses a submit outside PROGRAM, and an ended game can still carry the 0.
+    if (game.timer !== 0 || game.gamePhase !== GameState.PHASE.PROGRAM) {
       autoSubmitted.current = false;
       return;
     }
@@ -205,10 +225,16 @@ export function CardPanel() {
   if (!game) return null;
 
   const timeLeft = secondsLeft(game, now);
-  const showTimer = timerRunning && !isNonPlayer && !submitted;
-  const urgent = timeLeft <= 5;
-  // Read by game.css, which colours the panel from it.
-  const countdown = showTimer ? (urgent ? 'urgent' : 'running') : undefined;
+  const clock = {
+    timed: game.timedRounds,
+    roundSeconds: game.roundSeconds,
+    running: timerRunning,
+    owing: !isNonPlayer && !submitted,
+    timeLeft,
+  };
+  // Read by tailwind.css's `.panel:has([data-countdown])` rules, which color the panel.
+  const countdown = countdownState(clock);
+  const timerPill = timerPillClass(countdown, pillUrgent(clock));
 
   const chosen = cardDoc?.chosenCards ?? [];
   const slotIndex = pickedSlot ?? firstEmptySlot(chosen);
@@ -276,14 +302,17 @@ export function CardPanel() {
       <div className="flex items-center justify-center gap-3">
         <h3 className="mt-0 mb-0 text-2xl">{phaseLabel(game, player, userId)}</h3>
         {!isNonPlayer && timeLeft > 0 && (
-          <span
-            className={`${TIMER_PILL} ${urgent ? TIMER_URGENT : TIMER_CALM}`}
-            aria-label={`${timeLeft} seconds left`}
-          >
+          <span className={`${TIMER_PILL} ${timerPill}`} aria-label={`${timeLeft} seconds left`}>
             {timeLeft}
           </span>
         )}
       </div>
+      {/* For every reader, spectators included: the lobby that showed the option is gone. */}
+      {game.timedRounds && (
+        <div className="mt-2 flex justify-center">
+          <span className={ROUNDS_TAG}>{game.roundSeconds}s rounds</span>
+        </div>
+      )}
       <hr className="star-well mt-3 mb-7" />
       {player && showCards ? (
         // `player-robot`, `hand` and `playing` are contract: the browser journey programs

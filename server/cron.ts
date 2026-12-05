@@ -2,10 +2,11 @@
 // `startCron()` is called from `Meteor.startup` in server/main.ts, after the backfills and the
 // boot-time stalled-turn sweep. Nothing else in the app touches quave:synced-cron.
 import { SyncedCron } from 'meteor/quave:synced-cron';
-import { autoSubmitIfTimedOut, forceSubmitStragglerAsync } from '../both/cardlogic.ts';
+import { autoSubmitIfTimedOut, forceSubmitStragglersAsync } from '../both/cardlogic.ts';
+import { clockSeconds, ROUND_SECONDS } from '../both/clock.ts';
 import { GameLogic } from '../both/gamelogic.ts';
 import { GameState } from '../both/gamestate.ts';
-import { Games } from '../collections/games.ts';
+import { Games, type Game } from '../collections/games.ts';
 import { Players, type Player } from '../collections/players.ts';
 import { bootedAtMs } from './boot.ts';
 import { buildHighscores } from './highscores.ts';
@@ -85,7 +86,15 @@ SyncedCron.add({
     //
     // Only the programming timer is handled here. A game stalled inside the turn itself
     // is `Recover stalled turns`' business, below.
-    const cutoff = new Date(Date.now() - (GameLogic.TIMER + 30) * 1000);
+    //
+    // A clock is lost once its own length and 30 s more have passed. The selectors use the
+    // shortest clock's cutoff, and each game's own length decides: ending a 90-second clock
+    // at 60 s would cut the round short, and its grace branch would overlap a live grace.
+    const now = Date.now();
+    const shortest = Math.min(GameLogic.TIMER, ...ROUND_SECONDS);
+    const cutoff = new Date(now - (shortest + 30) * 1000);
+    const lost = (game: Game, since: Date) =>
+      since.getTime() < now - (clockSeconds(game) + 30) * 1000;
     const stalled = await Games.find({
       started: true,
       gamePhase: GameState.PHASE.PROGRAM,
@@ -94,21 +103,22 @@ SyncedCron.add({
     }).fetchAsync();
 
     for (const game of stalled) {
+      // `timerStartedAt` is `Date | null`; the selector above matches it with `$lt`, which
+      // no null ever satisfies.
+      const timerStartedAt = game.timerStartedAt!;
+      if (!lost(game, timerStartedAt)) continue;
       console.log(`Recovering stalled programming timer for game ${game._id}`);
       // Hand back to the very code the lost timeout would have run. Its own guard
       // re-reads the game and checks it is still acting on this timer instance, so a
       // race with a player submitting in the meantime resolves harmlessly.
-      //
-      // `timerStartedAt` is `Date | null`; the selector above matches it with `$lt`, which
-      // no null ever satisfies.
-      await autoSubmitIfTimedOut(game._id, game.timerStartedAt!);
+      await autoSubmitIfTimedOut(game._id, timerStartedAt);
     }
 
     // The other place the timer can die: inside the 2.5 s grace after it fired, with
     // `timer: 0` and `timerStartedAt` already cleared. An open tab re-sends its submit on
     // reconnect; a closed one leaves the game there forever. `lastStepAt` is the arming
-    // claim's stamp, so the same cutoff means the grace ended at least 27 s ago and the
-    // force-submit cannot overlap a live one.
+    // claim's stamp, so the same per-game deadline means the grace ended at least 27 s ago
+    // and the force-submit cannot overlap a live one.
     const inGrace = await Games.find({
       started: true,
       gamePhase: GameState.PHASE.PROGRAM,
@@ -117,8 +127,12 @@ SyncedCron.add({
     }).fetchAsync();
 
     for (const game of inGrace) {
+      // Matched with `$lt` above, which no null satisfies.
+      if (!lost(game, game.lastStepAt!)) continue;
       console.log(`Recovering programming timer lost in its grace for game ${game._id}`);
-      await forceSubmitStragglerAsync(game._id);
+      // The round this fetch saw: each force awaits a whole turn, so a later game in the
+      // list can be a round further on by the time it is reached.
+      await forceSubmitStragglersAsync(game._id, game.programRound);
     }
   },
 });

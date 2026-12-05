@@ -22,15 +22,34 @@ const ROW =
   'flex items-baseline justify-between gap-4 rounded-control bg-raised px-4 py-3 text-white hover:bg-raised-hover hover:text-teal';
 const TITLE = 'text-lg font-semibold';
 const META = 'text-sm text-muted';
+// Its own color, so the row's hover teal stays on the name.
+const ROUNDS_TAG =
+  'ml-2 inline-flex h-[22px] items-center rounded-full border border-line px-2 text-xs font-semibold whitespace-nowrap text-muted';
 const EMPTY = 'text-base text-muted';
 
-function GameRows({ games, meta }: { games: GameDoc[]; meta: (game: GameDoc) => ReactNode }) {
+interface GameRowsProps {
+  games: GameDoc[];
+  meta: (game: GameDoc) => ReactNode;
+  // Open and active games: whether a game is timed is news only to somebody who may join or
+  // watch it.
+  showRounds?: boolean;
+}
+
+function GameRows({ games, meta, showRounds = false }: GameRowsProps) {
   return (
     <ul className="m-0 list-none space-y-2 p-0">
       {games.map((game) => (
         <li key={game._id}>
           <Link className={ROW} to={paths.lobby(game._id)}>
-            <span className={TITLE}>{game.name}</span>
+            <span className={TITLE}>
+              {game.name}
+              {showRounds && game.timedRounds && (
+                <span className={ROUNDS_TAG} title={`${game.roundSeconds}-second rounds`}>
+                  <span aria-hidden="true">{game.roundSeconds}s</span>
+                  <span className="sr-only">{game.roundSeconds}-second rounds</span>
+                </span>
+              )}
+            </span>
             <span className={META}>{meta(game)}</span>
           </Link>
         </li>
@@ -59,6 +78,7 @@ export function GameList() {
         {openGames.length > 0 ? (
           <GameRows
             games={openGames}
+            showRounds
             meta={(game) => (
               <>
                 created <RelativeTime timestamp={game.submitted} />
@@ -75,6 +95,7 @@ export function GameList() {
         {activeGames.length > 0 ? (
           <GameRows
             games={activeGames}
+            showRounds
             meta={(game) => (
               <>
                 created <RelativeTime timestamp={game.submitted} />

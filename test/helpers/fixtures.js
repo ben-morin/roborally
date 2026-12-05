@@ -15,6 +15,8 @@ export async function insertGame(overrides = {}) {
     boardName: 'default',
     min_player: 1,
     max_player: 8,
+    timedRounds: false,
+    roundSeconds: 30,
     gamePhase: GameState.PHASE.PROGRAM,
     playPhase: GameState.PLAY_PHASE.IDLE,
     playPhaseCount: 1,

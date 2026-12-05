@@ -89,6 +89,14 @@ export const playCards = createMethod({
       return;
     }
 
+    // The round number does not move until the deal is over, and the deal has already
+    // reset `submitted`: a late submit landing inside it would pass both checks above.
+    // Behind the already-submitted return on purpose: the card panel shows a rejection in
+    // a dialog, and a duplicate that lands while the turn plays has always been silent.
+    if (game.gamePhase !== GameState.PHASE.PROGRAM) {
+      throw new Meteor.Error(409, 'Cards can only be submitted while programming.');
+    }
+
     // Filling empty slots with random cards is the timeout penalty, not a player
     // choice: outside the expired-timer window an incomplete program can only be a
     // stale or hand-crafted call, so refuse it rather than submit five random cards.

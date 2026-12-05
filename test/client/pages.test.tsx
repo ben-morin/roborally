@@ -60,18 +60,22 @@ describe('the pages', () => {
   });
 
   describe('/games/:id', () => {
-    it('is the lobby: chat on the left; actions, players and the board on the right', async () => {
+    it('is the lobby: chat on the left; actions, players, options and the board on the right', async () => {
       const game = (await insertGame({ started: false, userId: 'them', author: 'them' }))!;
       await insertPlayer(game._id, { userId: 'them', name: 'them' });
 
       open(`/games/${game._id}`);
 
       expect(screen.getByRole('heading', { name: 'Chat' })).toBeVisible();
-      for (const name of ['Players', 'Board']) {
+      for (const name of ['Players', 'Game options', 'Board']) {
         expect(rightPanel()).toContainElement(screen.getByRole('heading', { name }));
       }
       expect(rightPanel()).toContainElement(screen.getByRole('heading', { level: 2 }));
-      expect(panels()).toHaveLength(4);
+      // Between the players and the board.
+      const order = headings();
+      expect(order.indexOf('Game options')).toBeGreaterThan(order.indexOf('Players'));
+      expect(order.indexOf('Board')).toBeGreaterThan(order.indexOf('Game options'));
+      expect(panels()).toHaveLength(5);
     });
 
     it('redirects to the board, replacing the entry, once the game has started', async () => {
@@ -93,8 +97,10 @@ describe('the pages', () => {
 
       expect(screen.getByRole('heading', { name: 'Select board' })).toBeVisible();
       expect(screen.getByRole('tablist')).toBeVisible();
-      expect(rightPanel()).toContainElement(screen.getByRole('heading', { name: 'Players' }));
-      expect(panels()).toHaveLength(3);
+      for (const name of ['Players', 'Game options']) {
+        expect(rightPanel()).toContainElement(screen.getByRole('heading', { name }));
+      }
+      expect(panels()).toHaveLength(4);
     });
 
     it('holds the page on Loading while the subscriptions are in flight', async () => {

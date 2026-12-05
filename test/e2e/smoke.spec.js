@@ -5,7 +5,9 @@ import { expect, test } from '@playwright/test';
 // renamed a field, a route that renders nothing — the vitest suite cannot see any of
 // those, because it never builds a bundle. Keep it to one journey, host only, one player:
 // a solo game on the `default` board (min_player 1) plays a full register in one browser
-// context, and with one player the 30 s programming timer never starts.
+// context, and in an untimed game, which this one is, the 30 s programming timer never
+// starts with one player. A timed game starts it at every deal, solo too, so the journey
+// turns timed rounds on and back off before the start.
 //
 // Every run signs up a fresh account, so nothing here depends on the state of the dev
 // database and nothing has to be reset between runs.
@@ -125,6 +127,35 @@ test('a new player signs up, creates a game and plays a register', async ({ page
     // ends a started game that has one player online whenever min_player > 1.
     await selectBoard('risky_exchange');
     await selectBoard('default');
+  });
+
+  await test.step('turn timed rounds on, then off again', async () => {
+    // Nothing else sends setTimedRounds's `$set` of both fields past the real validator.
+    const rounds = page.getByRole('radiogroup', { name: 'Timed rounds' });
+    await expect(rounds.getByRole('radio', { name: 'Off' })).toHaveAttribute(
+      'aria-checked',
+      'true'
+    );
+
+    await rounds.getByRole('radio', { name: '60s' }).click();
+    // The radio follows the game document, so it moves only once the write comes back.
+    await expect(rounds.getByRole('radio', { name: '60s' })).toHaveAttribute(
+      'aria-checked',
+      'true'
+    );
+    await expect(page.getByText('Every round, 60 seconds to program.')).toBeVisible();
+    await expect(
+      page.locator('.messages .system', { hasText: 'chose 60-second rounds' })
+    ).toBeVisible();
+
+    await rounds.getByRole('radio', { name: 'Off' }).click();
+    await expect(rounds.getByRole('radio', { name: 'Off' })).toHaveAttribute(
+      'aria-checked',
+      'true'
+    );
+    await expect(
+      page.locator('.messages .system', { hasText: 'turned timed rounds off' })
+    ).toBeVisible();
   });
 
   await test.step('start the game', async () => {

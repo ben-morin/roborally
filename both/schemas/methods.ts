@@ -63,6 +63,7 @@ export const schemas = {
   leaveGame: gameIdOnly,
   cancelGame: gameIdOnly,
   selectBoard: { boardName: String, gameId: String },
+  setTimedRounds: { gameId: String, timedRounds: Boolean, roundSeconds: Number },
   startGame: gameIdOnly,
   playCards: { gameId: String, programRound: Number },
   selectRespawnPosition: { gameId: String, x: Number, y: Number },

@@ -62,6 +62,8 @@
   }
   .panel:has([data-countdown='urgent']) {
     --panel-bg: var(--color-countdown-urgent);
+    /* Heart red is this panel's own red, so the hearts take the dark red to show. */
+    --color-heart: var(--color-countdown);
   }
   /* The page under the 64px navbar, and its two-column grid. Centred text, as the old
      `header` was: every component was written inside that, and the ones that want left-aligned

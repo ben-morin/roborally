@@ -1,5 +1,5 @@
-// `/games/:_id`: the lobby — its chat on the left; the actions, the seats and the chosen
-// board on the right. Once the game starts, the page is the board's: a replacing redirect,
+// `/games/:_id`: the lobby — its chat on the left; the actions, the seats, the game options
+// and the chosen board on the right. Once the game starts, the page is the board's: a replacing redirect,
 // so the back button does not bounce the player forward again. The route used to do this
 // in its action; the `gamePageActions` autorun did it a second time, and that copy is gone.
 import { Navigate } from 'react-router';
@@ -7,6 +7,7 @@ import { useSubscribe, useTracker } from 'meteor/react-meteor-data';
 import { Games } from '../../../collections/games.ts';
 import { ChatPanel } from '../chat/ChatPanel.tsx';
 import { GameActions } from '../game/GameActions.tsx';
+import { GameOptions } from '../game/GameOptions.tsx';
 import { PlayerList } from '../game/PlayerList.tsx';
 import { SelectedBoard } from '../game/SelectedBoard.tsx';
 import { Panel } from '../layout/Panel.tsx';
@@ -31,6 +32,9 @@ export function LobbyPage() {
         </Panel>
         <Panel>
           <PlayerList />
+        </Panel>
+        <Panel>
+          <GameOptions />
         </Panel>
         <Panel>
           <SelectedBoard />

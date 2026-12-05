@@ -310,6 +310,175 @@ describe('the programming timer starts with the deal when only one robot can pro
   });
 });
 
+// One clock per round, for everybody who owes an answer, started by the very claim that
+// opens the round: a crash cannot fall between the two.
+describe('a timed game starts its clock with the deal', () => {
+  const seed = async (robots, gameOverrides = {}) => {
+    stubBoard();
+    const game = await insertGame({
+      gamePhase: GameState.PHASE.IDLE,
+      timedRounds: true,
+      ...gameOverrides,
+    });
+    for (const [name, fields] of Object.entries(robots)) {
+      const robot = await insertPlayer(game._id, { name, userId: name, ...fields });
+      await insertCards(robot._id, game._id, { userId: name });
+    }
+    // Ids 6..41 are the right and left turns of the 84-card deck.
+    await insertDeck(game._id, { cards: Array.from({ length: 36 }, (_, i) => i + 6) });
+    return game;
+  };
+
+  const deal = async (game) => {
+    const p = GameState.nextGamePhaseAsync(game._id);
+    // Enough for the 250 ms phase delay, and far short of the 30 s clock this arms.
+    await vi.advanceTimersByTimeAsync(1000);
+    await p;
+    return Games.findOneAsync(game._id);
+  };
+
+  const setting = (updates, field, value) =>
+    updates.mock.calls.map(([, modifier]) => modifier.$set ?? {}).filter((s) => s[field] === value);
+
+  it('arms the clock in the claim that opens PROGRAM while several robots still program', async () => {
+    const game = await seed({ one: {}, two: {}, three: {} });
+    const updates = vi.spyOn(Games, 'updateAsync');
+
+    const gameDoc = await deal(game);
+
+    expect(gameDoc).toMatchObject({
+      gamePhase: GameState.PHASE.PROGRAM,
+      programRound: 2,
+      timer: 1,
+    });
+    expect(gameDoc.timerStartedAt).toBeInstanceOf(Date);
+    const armed = setting(updates, 'timer', 1);
+    expect(armed).toHaveLength(1);
+    expect(armed[0].gamePhase).toBe(GameState.PHASE.PROGRAM);
+    // Two claims, IDLE -> DEAL and DEAL -> PROGRAM: the clock took none of its own.
+    expect(gameDoc.step).toBe(2);
+    // The one pending timeout is the clock's end.
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  // The untimed rule leaves a solo game alone; a timed game has one rule, every round.
+  it('runs the clock in a one-player game too', async () => {
+    const game = await seed({ solo: {} });
+
+    const gameDoc = await deal(game);
+
+    expect(gameDoc.timer).toBe(1);
+    expect(gameDoc.timerStartedAt).toBeInstanceOf(Date);
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  it('runs the length the owner chose, not 30 s', async () => {
+    const game = await seed({ one: {}, two: {} }, { roundSeconds: 90 });
+
+    const gameDoc = await deal(game);
+    const endsAt = gameDoc.timerStartedAt.getTime() + 90_000;
+
+    await vi.advanceTimersByTimeAsync(endsAt - Date.now() - 1);
+    expect((await Games.findOneAsync(game._id)).timer).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect((await Games.findOneAsync(game._id)).timer).toBe(0);
+  });
+
+  // The untimed rule would arm here too, with a claim of its own after the deal's.
+  it('arms once when the deal leaves a single robot programming', async () => {
+    const game = await seed({ active: {}, down: { powerState: GameLogic.DOWN } });
+    const updates = vi.spyOn(Games, 'updateAsync');
+
+    const gameDoc = await deal(game);
+
+    expect(gameDoc.timer).toBe(1);
+    expect(setting(updates, 'timer', 1)).toHaveLength(1);
+    expect(gameDoc.step).toBe(2);
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  it('counts a robot that owes the stay-down choice', async () => {
+    const game = await seed({ asleep: { powerState: GameLogic.OFF } });
+
+    const gameDoc = await deal(game);
+
+    expect((await Players.findOneAsync({ gameId: game._id })).submitted).toBe(false);
+    expect(gameDoc.timer).toBe(1);
+  });
+
+  it('arms nothing and plays on when the deal leaves nobody owing', async () => {
+    const game = await seed({ down: { powerState: GameLogic.DOWN }, dead: { lives: 0 } });
+    const spy = guardRecursion('nextGamePhaseAsync');
+
+    const gameDoc = await deal(game);
+
+    expect(gameDoc.gamePhase).toBe(GameState.PHASE.PROGRAM);
+    expect(gameDoc.timer).toBe(-1);
+    expect(gameDoc.timerStartedAt).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+    // Once for the real IDLE -> DEAL call, once more to play the turn nobody programs.
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
+
+  it('arms nothing when the claim that opens PROGRAM is lost', async () => {
+    const game = await seed({ one: {}, two: {} });
+    // Another driver takes the game while this one is still dealing.
+    const dealCards = CardLogic.dealCardsAsync.bind(CardLogic);
+    vi.spyOn(CardLogic, 'dealCardsAsync').mockImplementation(async (...args) => {
+      await dealCards(...args);
+      await Games.updateAsync(game._id, { $inc: { step: 1 } });
+    });
+
+    const gameDoc = await deal(game);
+
+    expect(gameDoc.gamePhase).toBe(GameState.PHASE.DEAL);
+    expect(gameDoc.timer).toBe(-1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  // The whole loop on the server, with no browser to submit for anybody. The hands hold
+  // turn cards only and the robots share no row or column: whatever the random fill picks,
+  // nobody moves and nobody is shot, so the turn cannot end waiting on a respawn.
+  it('a round nobody submits ends in one turn and one new clock', async () => {
+    const game = await seed({
+      ann: { position: { x: 0, y: 0 } },
+      bob: { position: { x: 2, y: 3 } },
+      cy: { position: { x: 4, y: 1 } },
+    });
+    const updates = vi.spyOn(Games, 'updateAsync');
+    const marks = vi.spyOn(CardLogic, 'markSubmittedAsync');
+    const first = await deal(game);
+    expect(first).toMatchObject({ programRound: 2, timer: 1 });
+
+    // Never until no timer is left: each expiry plays a turn and arms the next clock. Time
+    // moves a second at a time until the next round opens, well inside that round's 30 s.
+    for (let s = 0; s < 150 && (await Games.findOneAsync(game._id)).programRound < 3; s++) {
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+
+    const second = await Games.findOneAsync(game._id);
+    expect(second).toMatchObject({ gamePhase: GameState.PHASE.PROGRAM, programRound: 3, timer: 1 });
+    expect(second.timerStartedAt.getTime()).toBeGreaterThan(first.timerStartedAt.getTime());
+    // Everybody got the random fill, in one pass.
+    expect(marks.mock.calls.map(([player]) => player.name)).toEqual(['ann', 'bob', 'cy']);
+    expect(setting(updates, 'timer', 0)).toHaveLength(1);
+    expect(setting(updates, 'gamePhase', GameState.PHASE.PLAY)).toHaveLength(1);
+    // Two clocks in all, each armed by a deal: nobody was handed a fresh 30 s in between.
+    const armed = setting(updates, 'timer', 1);
+    expect(armed.map((s) => s.gamePhase)).toEqual([
+      GameState.PHASE.PROGRAM,
+      GameState.PHASE.PROGRAM,
+    ]);
+    expect(vi.getTimerCount()).toBe(1);
+    // The new round is a real one: fresh hands, nobody submitted.
+    for (const robot of await Players.find({ gameId: game._id }).fetchAsync()) {
+      expect(robot.submitted).toBe(false);
+      expect(robot.damage).toBe(0);
+      expect((await Cards.findOneAsync({ playerId: robot._id })).handCards).toHaveLength(9);
+    }
+  });
+});
+
 describe('nextGamePhaseAsync: PROGRAM -> PLAY', () => {
   it('announces, then starts register 1 of the play phase', async () => {
     stubBoard();

@@ -66,6 +66,7 @@ describe('method registration', () => {
       'selectCard',
       'selectRespawnDirection',
       'selectRespawnPosition',
+      'setTimedRounds',
       'startGame',
       'togglePowerDown',
       'updateProfile',
@@ -155,6 +156,8 @@ describe('createGame', () => {
       respawnPhase: GameState.RESPAWN_PHASE.CHOOSE_POSITION,
       programRound: 0,
       boardName: 'default',
+      timedRounds: false,
+      roundSeconds: 30,
       waitingForRespawn: [],
       cardsToPlay: [],
       announce: false,
@@ -394,6 +397,36 @@ describe('leaveGame', () => {
     expect(await Highscores.find().countAsync()).toBe(0);
   });
 
+  // The card panel counts down and auto-submits on `timer` alone, whatever the phase.
+  it('stops a running clock when the leave ends the game for the last player standing', async () => {
+    const user = await loginAs();
+    const game = await insertGame({ timer: 1, timerStartedAt: new Date() });
+    await insertPlayer(game._id, { userId: user._id, name: 'ben', submitted: true });
+    await insertPlayer(game._id, { userId: 'other', name: 'survivor' });
+
+    await call('leaveGame', { gameId: game._id });
+
+    const gameDoc = await Games.findOneAsync(game._id);
+    expect(gameDoc.gamePhase).toBe(GameState.PHASE.ENDED);
+    expect(gameDoc.winner).toBe('survivor');
+    expect(gameDoc.timer).toBe(-1);
+    expect(gameDoc.timerStartedAt).toBeNull();
+  });
+
+  it('stops an expired clock when the last player leaves inside its grace', async () => {
+    const user = await loginAs();
+    const game = await insertGame({ timer: 0 });
+    await insertPlayer(game._id, { userId: user._id, name: 'ben' });
+
+    await call('leaveGame', { gameId: game._id });
+
+    const gameDoc = await Games.findOneAsync(game._id);
+    expect(gameDoc.gamePhase).toBe(GameState.PHASE.ENDED);
+    expect(gameDoc.winner).toBe('Nobody');
+    expect(gameDoc.timer).toBe(-1);
+    expect(gameDoc.timerStartedAt).toBeNull();
+  });
+
   // Leaving is the third way the set of players who still owe an answer can shrink, next
   // to the deal and a submit. Nothing else is coming for the players left behind: the
   // submit that would have started the clock or driven the turn on walked out with them.
@@ -458,6 +491,45 @@ describe('leaveGame', () => {
     // must keep running, not hand them another 30 s because somebody else quit.
     const gameDoc = await Games.findOneAsync(game._id);
     expect(gameDoc.timerStartedAt).toEqual(armedAt);
+  });
+
+  // A timed game has one clock per round, started by its deal. A leave that leaves one
+  // player owing is where an untimed game arms its clock — also inside the grace of an
+  // expired one, which would hand that player a fresh 30 s.
+  it.each([
+    ['running', { timer: 1, timerStartedAt: new Date('2026-12-03T12:00:00Z') }],
+    ['expired', { timer: 0, timerStartedAt: null }],
+  ])('starts no clock in a timed game whose own clock is %s', async (_label, clock) => {
+    vi.useFakeTimers();
+    try {
+      const user = await loginAs();
+      const game = await insertGame({ timedRounds: true, ...clock });
+      await insertPlayer(game._id, { userId: user._id, name: 'ben' });
+      await insertPlayer(game._id, { userId: 'done', name: 'done', submitted: true });
+      await insertPlayer(game._id, { userId: 'waiting', name: 'waiting' });
+
+      await call('leaveGame', { gameId: game._id });
+
+      // Not one claim: the same clock, the same `step`.
+      expect(await Games.findOneAsync(game._id)).toEqual(game);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drives a timed game on when the leaver was the last one still to answer', async () => {
+    const user = await loginAs();
+    const nextPhase = vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue();
+    const game = await insertGame({ timedRounds: true, timer: 1, timerStartedAt: new Date() });
+    await insertPlayer(game._id, { userId: user._id, name: 'ben' });
+    await insertPlayer(game._id, { userId: 'a', name: 'a', submitted: true });
+    await insertPlayer(game._id, { userId: 'b', name: 'b', submitted: true });
+
+    await call('leaveGame', { gameId: game._id });
+
+    expect(nextPhase).toHaveBeenCalledWith(game._id);
+    expect(await Games.findOneAsync(game._id)).toMatchObject({ timer: -1, timerStartedAt: null });
   });
 
   it('leaves an unstarted game without touching the deck or ending it', async () => {
@@ -651,6 +723,130 @@ describe('selectBoard', () => {
   });
 });
 
+describe('setTimedRounds', () => {
+  it('refuses an anonymous caller', async () => {
+    logout();
+    const gameId = await Games.insertAsync({ boardName: 'default', timedRounds: false });
+
+    await expect(
+      call('setTimedRounds', { gameId, timedRounds: true, roundSeconds: 30 })
+    ).rejects.toMatchObject({ error: 401 });
+    expect((await Games.findOneAsync(gameId)).timedRounds).toBe(false);
+  });
+
+  it('refuses an unknown game id', async () => {
+    await loginAs();
+    await expect(
+      call('setTimedRounds', { gameId: 'nope', timedRounds: true, roundSeconds: 30 })
+    ).rejects.toMatchObject({ error: 404 });
+  });
+
+  it('refuses a caller who does not own the game, and a game already started', async () => {
+    const owner = await loginAs();
+    const gameId = await Games.insertAsync({ userId: owner._id, timedRounds: false });
+    const started = await Games.insertAsync({
+      userId: owner._id,
+      started: true,
+      timedRounds: false,
+    });
+
+    await loginAs();
+    await expect(
+      call('setTimedRounds', { gameId, timedRounds: true, roundSeconds: 30 })
+    ).rejects.toMatchObject({
+      error: 403,
+      reason: 'Only the owner can change the game options.',
+    });
+
+    await loginAs(owner._id);
+    await expect(
+      call('setTimedRounds', { gameId: started, timedRounds: true, roundSeconds: 30 })
+    ).rejects.toMatchObject({ error: 409, reason: 'Game already started.' });
+
+    expect((await Games.findOneAsync(gameId)).timedRounds).toBe(false);
+    expect((await Games.findOneAsync(started)).timedRounds).toBe(false);
+    expect(await messages()).toEqual([]);
+  });
+
+  it.each([45, 0, -30, 120])('refuses a round of %i seconds', async (roundSeconds) => {
+    const owner = await loginAs();
+    const gameId = await Games.insertAsync({
+      userId: owner._id,
+      timedRounds: false,
+      roundSeconds: 30,
+    });
+
+    await expect(
+      call('setTimedRounds', { gameId, timedRounds: true, roundSeconds })
+    ).rejects.toMatchObject({ error: 400, reason: 'Rounds must be 30, 60 or 90 seconds.' });
+    expect(await Games.findOneAsync(gameId)).toMatchObject({
+      timedRounds: false,
+      roundSeconds: 30,
+    });
+    expect(await messages(gameId)).toEqual([]);
+  });
+
+  it('turns the option on, changes its length, and turns it off, a chat line each', async () => {
+    const owner = await loginAs({ profile: { name: 'Ben' } });
+    const gameId = await Games.insertAsync({
+      userId: owner._id,
+      timedRounds: false,
+      roundSeconds: 30,
+    });
+    const options = async () => {
+      const { timedRounds, roundSeconds } = await Games.findOneAsync(gameId);
+      return { timedRounds, roundSeconds };
+    };
+
+    await call('setTimedRounds', { gameId, timedRounds: true, roundSeconds: 30 });
+    expect(await options()).toEqual({ timedRounds: true, roundSeconds: 30 });
+
+    await call('setTimedRounds', { gameId, timedRounds: true, roundSeconds: 90 });
+    expect(await options()).toEqual({ timedRounds: true, roundSeconds: 90 });
+
+    // Off keeps the length, so turning it on again comes back to it.
+    await call('setTimedRounds', { gameId, timedRounds: false, roundSeconds: 90 });
+    expect(await options()).toEqual({ timedRounds: false, roundSeconds: 90 });
+
+    expect(await messages(gameId)).toEqual([
+      'Ben chose 30-second rounds',
+      'Ben chose 90-second rounds',
+      'Ben turned timed rounds off',
+    ]);
+  });
+
+  // Nobody sees the length of a game that is not timed.
+  it('stores a new length while the option is off without a chat line', async () => {
+    const owner = await loginAs({ profile: { name: 'Ben' } });
+    const gameId = await Games.insertAsync({
+      userId: owner._id,
+      timedRounds: false,
+      roundSeconds: 30,
+    });
+
+    await call('setTimedRounds', { gameId, timedRounds: false, roundSeconds: 60 });
+
+    expect((await Games.findOneAsync(gameId)).roundSeconds).toBe(60);
+    expect(await messages(gameId)).toEqual([]);
+  });
+
+  // A double click or a second tab sends the values the game already has.
+  it('writes nothing and says nothing when neither value changes', async () => {
+    const owner = await loginAs({ profile: { name: 'Ben' } });
+    const gameId = await Games.insertAsync({
+      userId: owner._id,
+      timedRounds: true,
+      roundSeconds: 60,
+    });
+    const update = vi.spyOn(Games, 'updateAsync');
+
+    await call('setTimedRounds', { gameId, timedRounds: true, roundSeconds: 60 });
+
+    expect(update).not.toHaveBeenCalled();
+    expect(await messages(gameId)).toEqual([]);
+  });
+});
+
 describe('startGame', () => {
   it('refuses to start with more players than the board seats', async () => {
     await loginAs();
@@ -744,6 +940,23 @@ describe('startGame', () => {
     expect(nextPhase).toHaveBeenCalledWith(gameId);
   });
 
+  // The lobby is gone once the game starts, so the chat is where the mode is on record.
+  it.each([30, 60, 90])('says so in the chat when the game has %i-second rounds', async (n) => {
+    vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue();
+    await loginAs();
+    const game = await insertGame({
+      gamePhase: GameState.PHASE.IDLE,
+      started: false,
+      timedRounds: true,
+      roundSeconds: n,
+    });
+    await insertPlayer(game._id, { userId: 'a', name: 'a' });
+
+    await call('startGame', { gameId: game._id });
+
+    expect(await messages(game._id)).toEqual([`Game started — ${n}-second rounds`]);
+  });
+
   // A double-clicked start. Both calls place the robots (the same positions, twice) and
   // both drive the phase machine; only one of them can claim IDLE -> DEAL, so the hands
   // are dealt once.
@@ -792,6 +1005,9 @@ describe('startGame', () => {
 });
 
 describe('playCards', () => {
+  // Every accepted submit lands in the program phase; the method refuses any other.
+  const PROGRAMMING = { boardName: 'default', gamePhase: GameState.PHASE.PROGRAM };
+
   it('refuses a caller who holds no robot in that game', async () => {
     await loginAs();
     const gameId = await Games.insertAsync({ boardName: 'default' });
@@ -804,7 +1020,7 @@ describe('playCards', () => {
   it('submits the caller’s full program and announces it', async () => {
     const submit = vi.spyOn(CardLogic, 'submitCardsAsync').mockResolvedValue();
     const user = await loginAs();
-    const gameId = await Games.insertAsync({ boardName: 'default', programRound: 2, timer: -1 });
+    const gameId = await Games.insertAsync({ ...PROGRAMMING, programRound: 2, timer: -1 });
     const playerId = await Players.insertAsync({
       gameId,
       userId: user._id,
@@ -830,7 +1046,7 @@ describe('playCards', () => {
         onSubmitted?.();
       });
     const user = await loginAs();
-    const gameId = await Games.insertAsync({ boardName: 'default', programRound: 1, timer: -1 });
+    const gameId = await Games.insertAsync({ ...PROGRAMMING, programRound: 1, timer: -1 });
     await Players.insertAsync({
       gameId,
       userId: user._id,
@@ -881,10 +1097,76 @@ describe('playCards', () => {
     expect(await messages(gameId)).toEqual([]);
   });
 
+  // The deal has already reset `submitted` and has not moved the round number yet, so a
+  // retry from the round before used to pass as this round's program.
+  it('refuses a submission that lands while the next hand is being dealt', async () => {
+    const submit = vi.spyOn(CardLogic, 'submitCardsAsync').mockResolvedValue();
+    const user = await loginAs();
+    const gameId = await Games.insertAsync({
+      boardName: 'default',
+      gamePhase: GameState.PHASE.DEAL,
+      programRound: 1,
+      timer: -1,
+    });
+    await Players.insertAsync({
+      gameId,
+      userId: user._id,
+      name: 'ben',
+      submitted: false,
+      chosenCardsCnt: GameLogic.CARD_SLOTS,
+    });
+
+    await expect(call('playCards', { gameId, programRound: 1 })).rejects.toMatchObject({
+      error: 409,
+      reason: 'Cards can only be submitted while programming.',
+    });
+    expect(submit).not.toHaveBeenCalled();
+    expect(await messages(gameId)).toEqual([]);
+  });
+
+  // The card panel shows every rejection in a dialog, so the phase check sits behind the
+  // already-submitted return: a duplicate that lands mid-turn stays as quiet as it was.
+  it('still ignores a duplicate from a submitted player while the turn is playing', async () => {
+    const submit = vi.spyOn(CardLogic, 'submitCardsAsync').mockResolvedValue();
+    const user = await loginAs();
+    const gameId = await Games.insertAsync({
+      boardName: 'default',
+      gamePhase: GameState.PHASE.PLAY,
+      programRound: 1,
+      timer: -1,
+    });
+    await Players.insertAsync({ gameId, userId: user._id, name: 'ben', submitted: true });
+
+    await expect(call('playCards', { gameId, programRound: 1 })).resolves.toBeUndefined();
+    expect(submit).not.toHaveBeenCalled();
+    expect(await messages(gameId)).toEqual([]);
+  });
+
+  // A game that ended with its clock expired used to take the survivor's auto-submit: the
+  // expired-timer window was open and nothing asked for the phase.
+  it('refuses a player who has not submitted once the game is past programming', async () => {
+    const submit = vi.spyOn(CardLogic, 'submitCardsAsync').mockResolvedValue();
+    const user = await loginAs();
+    const gameId = await Games.insertAsync({
+      boardName: 'default',
+      gamePhase: GameState.PHASE.ENDED,
+      programRound: 1,
+      timer: 0,
+    });
+    await Players.insertAsync({ gameId, userId: user._id, name: 'ben', submitted: false });
+
+    await expect(call('playCards', { gameId, programRound: 1 })).rejects.toMatchObject({
+      error: 409,
+      reason: 'Cards can only be submitted while programming.',
+    });
+    expect(submit).not.toHaveBeenCalled();
+    expect(await messages(gameId)).toEqual([]);
+  });
+
   it('refuses an incomplete program while the timer has not expired', async () => {
     const submit = vi.spyOn(CardLogic, 'submitCardsAsync').mockResolvedValue();
     const user = await loginAs();
-    const gameId = await Games.insertAsync({ boardName: 'default', programRound: 1, timer: -1 });
+    const gameId = await Games.insertAsync({ ...PROGRAMMING, programRound: 1, timer: -1 });
     await Players.insertAsync({
       gameId,
       userId: user._id,
@@ -902,7 +1184,7 @@ describe('playCards', () => {
   it('random-fills an incomplete program while the expired-timer window is open', async () => {
     const submit = vi.spyOn(CardLogic, 'submitCardsAsync').mockResolvedValue();
     const user = await loginAs();
-    const gameId = await Games.insertAsync({ boardName: 'default', programRound: 1, timer: 0 });
+    const gameId = await Games.insertAsync({ ...PROGRAMMING, programRound: 1, timer: 0 });
     await Players.insertAsync({
       gameId,
       userId: user._id,
@@ -919,7 +1201,7 @@ describe('playCards', () => {
   it('lets a powered-down player submit an empty program regardless of the timer', async () => {
     const submit = vi.spyOn(CardLogic, 'submitCardsAsync').mockResolvedValue();
     const user = await loginAs();
-    const gameId = await Games.insertAsync({ boardName: 'default', programRound: 1, timer: -1 });
+    const gameId = await Games.insertAsync({ ...PROGRAMMING, programRound: 1, timer: -1 });
     await Players.insertAsync({
       gameId,
       userId: user._id,
@@ -1054,6 +1336,30 @@ describe('togglePowerDown', () => {
     // Nine cards less one per damage token, exactly as a normal deal would give.
     expect((await Cards.findOneAsync({ playerId: player._id })).handCards).toHaveLength(7);
     expect((await Decks.findOneAsync({ gameId: game._id })).cards).toHaveLength(84 - 7);
+  });
+
+  // The round's clock is everybody's: a robot that wakes up gets the time that is left.
+  it('leaves the clock of a timed game alone when a robot powers up mid-round', async () => {
+    const user = await loginAs();
+    const game = await insertGame({
+      timedRounds: true,
+      deckSize: 84,
+      timer: 1,
+      timerStartedAt: new Date('2026-12-03T12:00:00Z'),
+    });
+    const player = await insertPlayer(game._id, { userId: user._id, powerState: GameLogic.OFF });
+    await insertCards(player._id, game._id, { handCards: [] });
+    await Decks.insertAsync({
+      gameId: game._id,
+      cards: Array.from({ length: 84 }, (_, i) => i),
+      optionCards: [],
+      discardedOptionCards: [],
+    });
+
+    await expect(call('togglePowerDown', { gameId: game._id })).resolves.toBe(GameLogic.ON);
+
+    expect((await Cards.findOneAsync({ playerId: player._id })).handCards).toHaveLength(9);
+    expect(await Games.findOneAsync(game._id)).toEqual(game);
   });
 
   // The whole down-then-up round trip: damage taken while down locks a register out of

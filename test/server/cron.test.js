@@ -312,6 +312,34 @@ describe('startup backfill', () => {
     expect(untouched.lastStepAt).toEqual(new Date(1));
   });
 
+  // The schema requires the key, and a game from before the option has always been untimed.
+  it('seeds timedRounds false on games that predate it and leaves the others alone', async () => {
+    const old = await Games.insertAsync({ name: 'old', started: true });
+    const timed = await insertGame({ timedRounds: true });
+    const log = vi.spyOn(console, 'log');
+
+    await runStartup();
+
+    expect((await Games.findOneAsync(old)).timedRounds).toBe(false);
+    expect((await Games.findOneAsync(timed._id)).timedRounds).toBe(true);
+    const lines = log.mock.calls.map((call) => call.join(' '));
+    expect(lines).toContain('Backfilled timedRounds on 1 game(s)');
+  });
+
+  // Required too, and 30 s was the only length before the owner could choose one.
+  it('seeds roundSeconds 30 on games that predate it and leaves the others alone', async () => {
+    const old = await Games.insertAsync({ name: 'old', started: true });
+    const ninety = await insertGame({ timedRounds: true, roundSeconds: 90 });
+    const log = vi.spyOn(console, 'log');
+
+    await runStartup();
+
+    expect((await Games.findOneAsync(old)).roundSeconds).toBe(30);
+    expect((await Games.findOneAsync(ninety._id)).roundSeconds).toBe(90);
+    const lines = log.mock.calls.map((call) => call.join(' '));
+    expect(lines).toContain('Backfilled roundSeconds on 1 game(s)');
+  });
+
   // Five game fields and one player field are required keys that may be null. A document
   // written before that has the key missing, and the first whole-document write on such a
   // player — a `saveAsync()` mid-turn — is refused by the schema with a client-safe error
@@ -380,6 +408,25 @@ describe('startup backfill', () => {
     expect(resume).toHaveBeenCalledTimes(1);
     expect(resume).toHaveBeenCalledWith(dead._id);
   });
+
+  // A deploy mid-round lost the clock's timeout with the old process. The boot gives it back
+  // with the time it had left, rather than leaving it for this job's first tick.
+  it('gives a running programming clock its timeout back at startup', async () => {
+    vi.useFakeTimers();
+    const game = await insertGame({
+      timer: 1,
+      timerStartedAt: new Date(Date.now() - (GameLogic.TIMER - 10) * 1000),
+    });
+    // Everyone is in, so nothing is force-submitted and the 0 stays observable.
+    await insertPlayer(game._id, { submitted: true });
+
+    await runStartup();
+
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect((await Games.findOneAsync(game._id)).timer).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect((await Games.findOneAsync(game._id)).timer).toBe(0);
+  });
 });
 
 describe(HIGHSCORES, () => {
@@ -404,8 +451,15 @@ describe(STALLED, () => {
     gamePhase = GameState.PHASE.PROGRAM,
     timer = 1,
     lastStepAt = null,
+    ...gameOverrides
   } = {}) {
-    const game = await insertGame({ gamePhase, timer, timerStartedAt: startedAt, lastStepAt });
+    const game = await insertGame({
+      gamePhase,
+      timer,
+      timerStartedAt: startedAt,
+      lastStepAt,
+      ...gameOverrides,
+    });
     const quick = await insertPlayer(game._id, { userId: 'a', name: 'ann', submitted: true });
     const slow = await insertPlayer(game._id, { userId: 'b', name: 'bob', submitted: false });
     // A legal hand, so the force-submit is an ordinary submission rather than the
@@ -420,6 +474,17 @@ describe(STALLED, () => {
 
   const longAgo = () => new Date(Date.now() - (GameLogic.TIMER + 120) * 1000);
 
+  // One more player who has not answered, with a legal hand like `slow` above.
+  async function anotherStraggler(gameId, name) {
+    const player = await insertPlayer(gameId, { userId: name, name, submitted: false });
+    await insertCards(player._id, gameId, {
+      userId: name,
+      handCards: [1, 2, 3, 4, 5],
+      chosenCards: [1, 2, 3, 4, 5],
+    });
+    return player._id;
+  }
+
   it('force-submits the straggler when the timer died with the process', async () => {
     const nextPhase = vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue();
     const { gameId, slow } = await stalledGame({ startedAt: longAgo() });
@@ -431,6 +496,27 @@ describe(STALLED, () => {
     expect((await Players.findOneAsync(slow)).submitted).toBe(true);
     expect((await Games.findOneAsync(gameId)).timer).toBe(-1);
     expect(nextPhase).toHaveBeenCalledWith(gameId);
+  });
+
+  // Submitting them one at a time through the whole submit used to stop after the first,
+  // or start a fresh 30 s for the last: each submit saw the others still owing.
+  it('force-submits every straggler of a timer that died, and starts the turn once', async () => {
+    const nextPhase = vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue();
+    const { gameId, slow } = await stalledGame({ startedAt: longAgo() });
+    const others = [await anotherStraggler(gameId, 'cy'), await anotherStraggler(gameId, 'dee')];
+
+    const running = runCronJob(STALLED);
+    await vi.advanceTimersByTimeAsync(5000);
+    await running;
+
+    for (const id of [slow, ...others]) {
+      expect((await Players.findOneAsync(id)).submitted).toBe(true);
+    }
+    const game = await Games.findOneAsync(gameId);
+    expect(game.timer).toBe(-1);
+    expect(game.timerStartedAt).toBeNull();
+    expect(nextPhase).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('leaves a timer that is still within its window alone', async () => {
@@ -469,6 +555,39 @@ describe(STALLED, () => {
     expect((await Games.findOneAsync(gameId)).timer).toBe(-1);
   });
 
+  // The sweep selects on the shortest clock's cutoff, 60 s. A longer clock is lost only once
+  // its own length and 30 s more have passed: at 70 s a 90-second round is still running.
+  describe('a 90-second clock', () => {
+    const ninety = { timedRounds: true, roundSeconds: 90 };
+    const secondsAgo = (s) => new Date(Date.now() - s * 1000);
+
+    it('is left running at 70 s and recovered at 121 s', async () => {
+      vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue();
+      const live = await stalledGame({ startedAt: secondsAgo(70), ...ninety });
+      const lost = await stalledGame({ startedAt: secondsAgo(121), ...ninety });
+
+      const running = runCronJob(STALLED);
+      await vi.advanceTimersByTimeAsync(5000);
+      await running;
+
+      expect((await Games.findOneAsync(live.gameId)).timer).toBe(1);
+      expect((await Players.findOneAsync(live.slow)).submitted).toBe(false);
+      expect((await Players.findOneAsync(lost.slow)).submitted).toBe(true);
+    });
+
+    it('leaves its grace alone at 100 s and recovers it at 121 s', async () => {
+      vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue();
+      const live = await stalledGame({ timer: 0, lastStepAt: secondsAgo(100), ...ninety });
+      const lost = await stalledGame({ timer: 0, lastStepAt: secondsAgo(121), ...ninety });
+
+      await runCronJob(STALLED);
+
+      expect((await Games.findOneAsync(live.gameId)).timer).toBe(0);
+      expect((await Players.findOneAsync(live.slow)).submitted).toBe(false);
+      expect((await Players.findOneAsync(lost.slow)).submitted).toBe(true);
+    });
+  });
+
   it('is a no-op when nothing has stalled', async () => {
     const running = runCronJob(STALLED);
     await vi.advanceTimersByTimeAsync(5000);
@@ -489,6 +608,44 @@ describe(STALLED, () => {
       expect((await Players.findOneAsync(slow)).submitted).toBe(true);
       expect((await Games.findOneAsync(gameId)).timer).toBe(-1);
       expect(nextPhase).toHaveBeenCalledWith(gameId);
+    });
+
+    it('force-submits every straggler, and starts the turn once', async () => {
+      const nextPhase = vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue();
+      const { gameId, slow } = await stalledGame({ timer: 0, lastStepAt: longAgo() });
+      const others = [await anotherStraggler(gameId, 'cy'), await anotherStraggler(gameId, 'dee')];
+
+      await runCronJob(STALLED);
+
+      for (const id of [slow, ...others]) {
+        expect((await Players.findOneAsync(id)).submitted).toBe(true);
+      }
+      const game = await Games.findOneAsync(gameId);
+      expect(game.timer).toBe(-1);
+      expect(game.timerStartedAt).toBeNull();
+      expect(nextPhase).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    // The job fetches its list once and then awaits a whole turn for each game on it.
+    it('leaves a game alone that reached its next round while an earlier one was driven', async () => {
+      const first = await stalledGame({ timer: 0, lastStepAt: longAgo() });
+      const second = await stalledGame({ timer: 0, lastStepAt: longAgo() });
+      // While the first game's turn plays, the second one's straggler comes back, its turn
+      // plays too, and the clock of its next round runs out: `timer: 0` again, a live grace.
+      const nextPhase = vi.spyOn(GameState, 'nextGamePhaseAsync').mockImplementation(async () => {
+        await Games.updateAsync(second.gameId, {
+          $inc: { programRound: 1 },
+          $set: { lastStepAt: new Date() },
+        });
+      });
+
+      await runCronJob(STALLED);
+
+      expect((await Players.findOneAsync(first.slow)).submitted).toBe(true);
+      expect(nextPhase.mock.calls).toEqual([[first.gameId]]);
+      expect((await Players.findOneAsync(second.slow)).submitted).toBe(false);
+      expect((await Games.findOneAsync(second.gameId)).timer).toBe(0);
     });
 
     it('leaves a grace that may still be running to the live timeout', async () => {

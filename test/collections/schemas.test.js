@@ -52,6 +52,8 @@ const EXPECTED = {
       'boardName',
       'min_player',
       'max_player',
+      'timedRounds',
+      'roundSeconds',
       'waitingForRespawn',
       'announce',
       'cardsToPlay',

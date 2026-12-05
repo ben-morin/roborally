@@ -154,6 +154,38 @@ describe('the phase wrappers', () => {
   });
 });
 
+describe('endAsync', () => {
+  // The card panel counts down and auto-submits on `timer` alone, whatever the phase, so
+  // a game that ends mid-clock has to take its clock with it.
+  it.each([
+    ['running', { timer: 1, timerStartedAt: new Date() }],
+    ['expired', { timer: 0 }],
+  ])('stops a %s programming clock', async (_state, clock) => {
+    const game = await insertGame(clock);
+
+    expect(await game.endAsync(null)).toBe(true);
+
+    const stored = await Games.findOneAsync(game._id);
+    expect(stored.gamePhase).toBe(GameState.PHASE.ENDED);
+    expect(stored.winner).toBe('Nobody');
+    expect(stored.timer).toBe(-1);
+    expect(stored.timerStartedAt).toBeNull();
+  });
+
+  it('leaves the clock alone when it loses the claim', async () => {
+    const armedAt = new Date();
+    const game = await insertGame({ timer: 1, timerStartedAt: armedAt });
+    await Games.updateAsync(game._id, { $inc: { step: 1 } });
+
+    expect(await game.endAsync(null)).toBe(false);
+
+    const stored = await Games.findOneAsync(game._id);
+    expect(stored.gamePhase).toBe(GameState.PHASE.PROGRAM);
+    expect(stored.timer).toBe(1);
+    expect(stored.timerStartedAt).toEqual(armedAt);
+  });
+});
+
 describe('deckSizeAsync / newDeckAsync', () => {
   it('deals from the size the game stored, whatever the seats say now', async () => {
     // A 9-player game that has lost a player: the live count says 8, but the ids already

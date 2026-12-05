@@ -1,6 +1,7 @@
 import { Cards } from '../collections/cards.ts';
 import { Games, type Game } from '../collections/games.ts';
 import { Players, type Player } from '../collections/players.ts';
+import { clockSeconds } from './clock.ts';
 import { GameLogic } from './gamelogic.ts';
 import { GameState } from './gamestate.ts';
 
@@ -14,17 +15,18 @@ export interface CardType {
 
 // Exported so the cron watchdog can re-drive a timer the server lost — see
 // "Recover stalled programming timers" in server/cron.ts. Recovery deliberately reuses
-// this exact function rather than reimplementing it, so the two cannot drift; the guard
-// below is what makes calling it a second time safe.
+// this exact function rather than reimplementing it, so the two cannot drift; the guards
+// below are what make calling it a second time safe.
 export async function autoSubmitIfTimedOut(gameId: string, expectedStart: Date) {
   // A game removed while its timer is running makes this throw, exactly as it did before
   // the types; the `!` records that rather than changing it.
   const game = (await Games.findOneAsync(gameId))!;
-  // Bail out if the timer has been reset (manual submit completed the turn) or
-  // if a new timer instance was started for a later turn — without this check,
-  // a stale setTimeout from a previous turn can auto-submit a player who still
-  // has time on their current programming timer.
+  // Bail out if the game has left the program phase, if the timer has been reset (manual
+  // submit completed the turn) or if a new timer instance was started for a later turn —
+  // without this check, a stale setTimeout from a previous turn can auto-submit a player
+  // who still has time on their current programming timer.
   if (
+    game.gamePhase !== GameState.PHASE.PROGRAM ||
     game.timer !== 1 ||
     game.timerStartedAt == null ||
     game.timerStartedAt.getTime() !== expectedStart.getTime()
@@ -33,62 +35,73 @@ export async function autoSubmitIfTimedOut(gameId: string, expectedStart: Date) 
   }
   console.log('time up! setting timer to 0');
   // The check above, made atomic: the selector pins the timer instance, so a second
-  // caller for the same timer (the cron sweep beside the live setTimeout) matches
-  // nothing. Not a claim — it does not bump `step` — and the result is deliberately
-  // ignored: the force-submit below is safe to reach twice, because the claim inside
-  // submitCardsAsync lets only one of them drive the turn.
-  await Games.updateAsync(
+  // caller for the same timer (the cron sweep beside the live setTimeout) matches nothing
+  // and stops. The expiry belongs to the caller whose write landed; a second force-submit
+  // beside it would verify the same stragglers again. Not a claim: `step` stays put.
+  const expired = await Games.updateAsync(
     { _id: gameId, timer: 1, timerStartedAt: expectedStart },
     { $set: { timer: 0, timerStartedAt: null } }
   );
+  if (expired === 0) return;
   await new Promise((resolve) => Meteor.setTimeout(resolve, 2500));
-  await forceSubmitStragglerAsync(gameId);
+  await forceSubmitStragglersAsync(gameId, game.programRound);
 }
 
-// The one rule for when the programming clock starts, called from everywhere the set of
-// players who still owe an answer can change: the deal, a submit, and a player leaving
-// mid-programming. "Owes an answer" is cards, or a powered-down robot confirming it is
-// staying down; an eliminated robot never answers, so it is never waited for.
+// How many players still owe an answer this round. "Owes an answer" is cards, or a
+// powered-down robot confirming it is staying down; an eliminated robot never answers, so
+// it is never waited for.
+export async function owingCountAsync(gameId: string) {
+  return await Players.find({ gameId, lives: { $gt: 0 }, submitted: false }).countAsync();
+}
+
+// Called from everywhere the set of players who still owe an answer can change: the deal,
+// a submit, and a player leaving mid-programming. Two rules for the clock, one per mode.
 //
-// Exactly one player left to hear from starts the 30 s clock. Their own submit is what
-// would otherwise start it, and it is never coming. A solo game is the one exception:
-// there is nobody to wait for, so its programming stays untimed.
+// An untimed game: exactly one player left to hear from starts the 30 s clock. Their own
+// submit is what would otherwise start it, and it is never coming. A solo game is the one
+// exception: there is nobody to wait for, so its programming stays untimed. A clock already
+// running is left alone, which only the leave path can reach: a player who had already
+// submitted walking out does not change who is owed, and re-arming there would hand the
+// last programmer a fresh 30 s every time somebody else quit.
 //
-// A clock already running is left alone, which only the leave path can reach: a player who
-// had already submitted walking out does not change who is owed, and re-arming there would
-// hand the last programmer a fresh 30 s every time somebody else quit.
+// A timed game: never here. Its one clock per round starts in the claim that opens the
+// program phase (`playDealPhase` in gamestate.ts), and no submit, leave or expired clock
+// buys the players still owing another 30 s.
 //
-// Resolves to how many players still owe, so the caller can drive the turn on when that
-// is none.
+// Resolves to how many players still owe, in both modes, so the caller can drive the turn
+// on when that is none.
 export async function startTimerIfLastOwingAsync(game: Game) {
-  const owing = await Players.find({
-    gameId: game._id,
-    lives: { $gt: 0 },
-    submitted: false,
-  }).countAsync();
-  if (owing === 1 && game.timer !== 1 && (await game.playerCntAsync()) > 1) {
+  const owing = await owingCountAsync(game._id);
+  if (!game.timedRounds && owing === 1 && game.timer !== 1 && (await game.playerCntAsync()) > 1) {
     await startProgramTimerAsync(game);
   }
   return owing;
 }
 
-// Arm the 30 s programming timer and schedule the force-submit that ends it. Two callers,
-// both meaning "one player is the only one still owing cards": the submit that leaves one
-// player programming, and a deal that opens the program phase with only one player able to
-// program. A lost claim means another driver owns the game, so this one stops.
+// Arm the 30 s programming clock of an untimed game, for the one player still owing: the
+// submit or the leave that leaves one player programming, or a deal that opens the program
+// phase with only one player able to program. A lost claim means another driver owns the
+// game, so this one stops.
 export async function startProgramTimerAsync(game: Game) {
-  // capture timerStart so the scheduled callback can verify it is still acting on the
-  // same timer instance when it fires
+  // The start time is the clock's identity: the scheduled callback acts only on this one.
   const timerStart = new Date();
   if (!(await game.advanceAsync({ $set: { timer: 1, timerStartedAt: timerStart } }))) return;
-  const gameId = game._id;
+  scheduleAutoSubmit(game._id, timerStart, clockSeconds(game) * 1000);
+}
+
+// Schedule the force-submit that ends the clock `timerStart` names. Apart from the arming
+// claim because that claim has two shapes: the one above, and a timed game's deal, which
+// arms inside the claim that opens the program phase. `delayMs` is the clock's length, or
+// what is left of it for a clock the boot picks up part-way through. No default: a caller
+// that forgot it would cut a 60- or 90-second clock to 30.
+export function scheduleAutoSubmit(gameId: string, timerStart: Date, delayMs: number) {
   Meteor.setTimeout(
     Meteor.bindEnvironment(() =>
       // Fire-and-forget, so the catch is load-bearing: without it a rejection here
       // becomes an unhandled promise rejection. It cannot recover, though — if this
-      // throws, the last player is never force-submitted and the game sits in the
-      // program phase indefinitely. The gameId is in the message because this log
-      // line is the only trace such a game leaves.
+      // throws, nobody is force-submitted and the game sits in the program phase
+      // indefinitely. The gameId is in the message because this log line is the only
+      // trace such a game leaves.
       autoSubmitIfTimedOut(gameId, timerStart).catch(async (err) => {
         console.error(`autoSubmitIfTimedOut failed for game ${gameId}`, err);
         // Say so in the game chat: without this the turn simply stops and the
@@ -104,21 +117,49 @@ export async function startProgramTimerAsync(game: Game) {
         }
       })
     ),
-    GameLogic.TIMER * 1000
+    delayMs
   );
 }
 
-// The tail of the timeout: submit whatever the one player who has not answered has on
-// the table. On its own so the cron sweep can run it for a game whose process died inside
-// the 2.5 s grace above — `timer: 0`, `timerStartedAt` cleared, and with the straggler's
-// tab gone nothing left to re-send the submit. The straggler has to be alive: a robot out
-// of lives keeps `submitted: false` through the program phase, but it is not the one
-// everybody is waiting for, and submitCardsAsync would only re-arm the timer for it.
-export async function forceSubmitStragglerAsync(gameId: string) {
-  const straggler = await Players.findOneAsync({ gameId, submitted: false, lives: { $gt: 0 } });
-  if (!straggler) return;
-  console.log(`Player ${straggler.name} did not respond, submitting random cards`);
-  await CardLogic.submitCardsAsync(straggler);
+// The tail of the timeout: submit whatever every player who has not answered has on the
+// table, then drive the turn once. On its own so the cron sweep can run it for a game whose
+// process died inside the 2.5 s grace above — `timer: 0`, `timerStartedAt` cleared, and
+// with the stragglers' tabs gone nothing left to re-send the submits. A straggler has to
+// be alive: a robot out of lives keeps `submitted: false` through the program phase, but
+// nobody is waiting for it.
+//
+// `programRound` is the round the caller saw expire. Every caller sleeps or awaits a whole
+// turn before it gets here, so anything but that round's open `timer: 0` window is left
+// alone: the players of a later round still have their time.
+export async function forceSubmitStragglersAsync(gameId: string, programRound: number) {
+  const game = await Games.findOneAsync(gameId);
+  // No game is an answer too: one removed during the wait has nobody left to submit for.
+  if (
+    !game ||
+    game.gamePhase !== GameState.PHASE.PROGRAM ||
+    game.timer !== 0 ||
+    game.programRound !== programRound
+  ) {
+    return;
+  }
+  const stragglers = await Players.find({
+    gameId,
+    submitted: false,
+    lives: { $gt: 0 },
+  }).fetchAsync();
+  let marked = 0;
+  for (const { _id } of stragglers) {
+    // Read again right before the mark: a player can submit or power up while the ones
+    // before are verified, and a stale document would verify twice or repair for free.
+    const straggler = await Players.findOneAsync({ _id, submitted: false });
+    if (!straggler) continue;
+    console.log(`Player ${straggler.name} did not respond, submitting random cards`);
+    await CardLogic.markSubmittedAsync(straggler);
+    marked++;
+  }
+  // Nobody marked means the last submit came from somewhere else, and so does the drive.
+  if (marked === 0) return;
+  await CardLogic.driveAfterSubmitAsync(gameId);
 }
 
 async function verifySubmittedCardsAsync(player: Player) {
@@ -353,6 +394,14 @@ export class CardLogic {
   // `onSubmitted` runs once `submitted: true` is written and before the turn this submit
   // may drive, so `playCards` can free its connection without opening a double submit.
   static async submitCardsAsync(player: Player, onSubmitted?: () => void) {
+    await this.markSubmittedAsync(player);
+    onSubmitted?.();
+    return await this.driveAfterSubmitAsync(player.gameId);
+  }
+
+  // The write half of a submit, apart from the drive so the timeout can mark every
+  // straggler before the turn starts: the drive awaits the whole turn and the next deal.
+  static async markSubmittedAsync(player: Player) {
     if (player.isPoweredDown()) {
       await Players.updateAsync(player._id, {
         $set: {
@@ -371,19 +420,24 @@ export class CardLogic {
         },
       });
     }
-    onSubmitted?.();
+  }
 
+  // The drive half: start the clock for the last player owing, or the turn when nobody is.
+  static async driveAfterSubmitAsync(gameId: string) {
     // Read as late as possible: both writes below are claims, and the `step` this read
     // carries is what they are conditional on. Two submits for the same straggler — the
     // client's timer-0 playCards and the server's own auto-submit — both see the same
     // count, but only one of them wins the claim and drives the turn. A claim lost to
     // another player's concurrent submit leaves the game to that submit.
-    // A player always belongs to a game, the same invariant collections/players.ts asserts
-    // on.
-    const game = (await Games.findOneAsync(player.gameId))!;
+    // The id is a player's `gameId` or a game just read, and a player always belongs to a
+    // game, the same invariant collections/players.ts asserts on.
+    const game = (await Games.findOneAsync(gameId))!;
+    // Past PROGRAM the turn has its driver: a `timer: -1` claim here would take the game
+    // from it, and the phase machine's PLAY case would then deal in the middle of a turn.
+    if (game.gamePhase !== GameState.PHASE.PROGRAM) return;
     if ((await startTimerIfLastOwingAsync(game)) > 0) return;
     if (!(await game.advanceAsync({ $set: { timer: -1, timerStartedAt: null } }))) return;
-    return await GameState.nextGamePhaseAsync(player.gameId);
+    return await GameState.nextGamePhaseAsync(gameId);
   }
 
   static getOptionTitle(name: string) {

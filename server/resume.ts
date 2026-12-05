@@ -8,7 +8,12 @@
 // with options on the table are a human's move and are never swept, however long the
 // human takes. What can stall is a deal or a play segment, a respawn whose options were
 // never written, or a program phase where everyone has submitted and nobody drove on.
+//
+// The other thing a dead process loses is a running programming clock; the boot puts those
+// back too (`rescheduleProgramTimersAsync`).
 import { BoardBox } from '../both/board_box.ts';
+import { scheduleAutoSubmit } from '../both/cardlogic.ts';
+import { clockSeconds } from '../both/clock.ts';
 import { GameState } from '../both/gamestate.ts';
 import { Games, MAX_RESUME_ATTEMPTS, type GameDoc } from '../collections/games.ts';
 import { Players } from '../collections/players.ts';
@@ -67,6 +72,28 @@ export async function resumeStalledTurnsAsync({ now = new Date() }: { now?: Date
     .map((game) =>
       BoardBox.hasBoard(game.boardName) ? resumeOne(game._id) : endGameOnGoneBoardAsync(game._id)
     );
+}
+
+// A programming clock is a `Meteor.setTimeout`, so it dies with the process, and the timer
+// cron finds a lost one only 30–90 s late. At boot each clock still running gets its timeout
+// back with the time it had left; one that ran out while the server was down fires at once.
+// A second fire beside the cron job is harmless: only the `timer: 0` write that lands goes on.
+export async function rescheduleProgramTimersAsync() {
+  const running = await Games.find(
+    { started: true, gamePhase: GameState.PHASE.PROGRAM, timer: 1 },
+    { fields: { timerStartedAt: 1, timedRounds: 1, roundSeconds: 1 } }
+  ).fetchAsync();
+  for (const game of running) {
+    const { _id, timerStartedAt } = game;
+    // Armed and cleared together, so a running clock with no start is a broken document.
+    if (!timerStartedAt) continue;
+    const elapsed = Date.now() - timerStartedAt.getTime();
+    const left = Math.max(0, clockSeconds(game) * 1000 - elapsed);
+    scheduleAutoSubmit(_id, timerStartedAt, left);
+    console.log(
+      `Rescheduled the programming clock of game ${_id}: ${Math.ceil(left / 1000)} s left`
+    );
+  }
 }
 
 // A board taken out of the catalog has nowhere for a robot to land or move, so a started

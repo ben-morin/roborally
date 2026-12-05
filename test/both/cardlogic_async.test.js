@@ -1,7 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetFakeCollections } from '../setup.js';
 import { insertGame, insertPlayer, insertCards, insertDeck } from '../helpers/fixtures.js';
-import { autoSubmitIfTimedOut, CardLogic } from '../../both/cardlogic.ts';
+import {
+  autoSubmitIfTimedOut,
+  CardLogic,
+  forceSubmitStragglersAsync,
+  scheduleAutoSubmit,
+  startTimerIfLastOwingAsync,
+} from '../../both/cardlogic.ts';
 import { GameLogic } from '../../both/gamelogic.ts';
 import { GameState } from '../../both/gamestate.ts';
 import { Games } from '../../collections/games.ts';
@@ -328,7 +334,7 @@ describe('submitCardsAsync', () => {
 
     // Break the force-submit the timer will attempt. Spying only now means the call
     // above still ran for real and armed the timer.
-    vi.spyOn(CardLogic, 'submitCardsAsync').mockRejectedValue(new Error('boom'));
+    vi.spyOn(CardLogic, 'markSubmittedAsync').mockRejectedValue(new Error('boom'));
 
     await vi.advanceTimersByTimeAsync(GameLogic.TIMER * 1000 + 2500 + 10);
 
@@ -510,5 +516,383 @@ describe('autoSubmitIfTimedOut: the timer-0 write is pinned to its timer instanc
     const gameDoc = await Games.findOneAsync(game._id);
     expect(gameDoc.timer).toBe(1);
     expect(gameDoc.timerStartedAt).toEqual(rearmedAt);
+  });
+});
+
+describe('autoSubmitIfTimedOut: one caller owns an expiry', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('leaves a game that ended with its clock still running alone', async () => {
+    vi.useFakeTimers();
+    const startedAt = new Date(Date.now() - 40_000);
+    const game = await insertGame({
+      gamePhase: GameState.PHASE.ENDED,
+      timer: 1,
+      timerStartedAt: startedAt,
+    });
+    const survivor = await insertPlayer(game._id);
+
+    const running = autoSubmitIfTimedOut(game._id, startedAt);
+    await vi.advanceTimersByTimeAsync(5000);
+    await running;
+
+    expect(await Games.findOneAsync(game._id)).toEqual(game);
+    expect((await Players.findOneAsync(survivor._id)).submitted).toBe(false);
+  });
+
+  // The cron sweep beside the live setTimeout: both pass the read, one write lands.
+  it('stops when another caller expired the same timer first', async () => {
+    vi.useFakeTimers();
+    const startedAt = new Date(Date.now() - 40_000);
+    const game = await insertGame({ timer: 1, timerStartedAt: startedAt });
+    const slow = await insertPlayer(game._id);
+    await insertCards(slow._id, game._id, { handCards: [1, 2, 3, 4, 5] });
+    vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue();
+    const read = Games.findOneAsync.bind(Games);
+    vi.spyOn(Games, 'findOneAsync').mockImplementationOnce(async (...args) => {
+      const stale = await read(...args);
+      await Games.updateAsync(game._id, { $set: { timer: 0, timerStartedAt: null } });
+      return stale;
+    });
+
+    const running = autoSubmitIfTimedOut(game._id, startedAt);
+    await vi.advanceTimersByTimeAsync(5000);
+    await running;
+
+    // The other caller's grace is its own to finish: no second force-submit from here.
+    expect((await Players.findOneAsync(slow._id)).submitted).toBe(false);
+    expect((await Games.findOneAsync(game._id)).timer).toBe(0);
+  });
+
+  it('force-submits nobody when the next round opened during its grace', async () => {
+    vi.useFakeTimers();
+    const startedAt = new Date(Date.now() - 40_000);
+    const game = await insertGame({ timer: 1, timerStartedAt: startedAt });
+    const slow = await insertPlayer(game._id);
+    await insertCards(slow._id, game._id, { handCards: [1, 2, 3, 4, 5] });
+    vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue();
+
+    const running = autoSubmitIfTimedOut(game._id, startedAt);
+    await vi.advanceTimersByTimeAsync(1000);
+    // The turn played and the next round's clock has already run out too.
+    await Games.updateAsync(game._id, { $inc: { programRound: 1 } });
+    await vi.advanceTimersByTimeAsync(2500);
+    await running;
+
+    expect((await Players.findOneAsync(slow._id)).submitted).toBe(false);
+    expect((await Games.findOneAsync(game._id)).timer).toBe(0);
+  });
+});
+
+describe('driveAfterSubmitAsync', () => {
+  // A `timer: -1` claim on a turn in play takes the game from its driver, and the phase
+  // machine's PLAY case then deals in the middle of that turn.
+  it('refuses a game that has left the program phase', async () => {
+    const game = await insertGame({ gamePhase: GameState.PHASE.PLAY });
+    await insertPlayer(game._id, { submitted: true });
+    const nextPhase = vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue();
+
+    await CardLogic.driveAfterSubmitAsync(game._id);
+
+    expect(nextPhase).not.toHaveBeenCalled();
+    expect(await Games.findOneAsync(game._id)).toEqual(game);
+  });
+});
+
+describe('forceSubmitStragglersAsync', () => {
+  afterEach(() => vi.useRealTimers());
+
+  // Nothing programmed and exactly five cards in hand: one verify fills every register
+  // and empties the hand, so a second verify of the same player would find no card left.
+  async function insertStraggler(gameId, name, overrides = {}) {
+    const player = await insertPlayer(gameId, { name, userId: name, ...overrides });
+    await insertCards(player._id, gameId, { userId: name, handCards: [1, 2, 3, 4, 5] });
+    return player;
+  }
+
+  const allRandom = Array(GameLogic.CARD_SLOTS).fill(CardLogic.RANDOM);
+
+  // Run `change` after the force has fetched its stragglers and before it reads the first
+  // one again: the window in which that player's own submit or power-up can land.
+  function betweenFetchAndMark(change) {
+    const read = Players.findOneAsync.bind(Players);
+    vi.spyOn(Players, 'findOneAsync').mockImplementationOnce(async (...args) => {
+      await change();
+      return read(...args);
+    });
+  }
+
+  it('marks every straggler, drives the turn once and starts no second clock', async () => {
+    vi.useFakeTimers();
+    const game = await insertGame({ timer: 0 });
+    await insertPlayer(game._id, { name: 'done', userId: 'done', submitted: true });
+    const stragglers = [
+      await insertStraggler(game._id, 'ann'),
+      await insertStraggler(game._id, 'bob'),
+      await insertStraggler(game._id, 'cy'),
+    ];
+    const nextPhase = vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue();
+    const drive = vi.spyOn(CardLogic, 'driveAfterSubmitAsync');
+
+    await forceSubmitStragglersAsync(game._id, game.programRound);
+
+    for (const { _id } of stragglers) {
+      const playerDoc = await Players.findOneAsync(_id);
+      expect(playerDoc.submitted).toBe(true);
+      expect(playerDoc.cards).toEqual(allRandom);
+    }
+    expect(drive).toHaveBeenCalledTimes(1);
+    expect(nextPhase).toHaveBeenCalledTimes(1);
+    expect(nextPhase).toHaveBeenCalledWith(game._id);
+    const gameDoc = await Games.findOneAsync(game._id);
+    expect(gameDoc.timer).toBe(-1);
+    expect(gameDoc.timerStartedAt).toBeNull();
+    // One claim, the `timer: -1` one: no clock was armed for the last straggler on the way.
+    expect(gameDoc.step).toBe(game.step + 1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('leaves a turn already in play alone when everyone submitted in time', async () => {
+    const game = await insertGame({ gamePhase: GameState.PHASE.PLAY });
+    await insertPlayer(game._id, { name: 'ann', userId: 'ann', submitted: true });
+    await insertPlayer(game._id, { name: 'bob', userId: 'bob', submitted: true });
+    const nextPhase = vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue();
+    const drive = vi.spyOn(CardLogic, 'driveAfterSubmitAsync');
+
+    await forceSubmitStragglersAsync(game._id, game.programRound);
+
+    expect(drive).not.toHaveBeenCalled();
+    expect(nextPhase).not.toHaveBeenCalled();
+    expect(await Games.findOneAsync(game._id)).toEqual(game);
+  });
+
+  // The last submit's own drive is on its way; a second one from here would only race it.
+  it('does not drive when nobody was left to mark', async () => {
+    const game = await insertGame({ timer: 0 });
+    await insertPlayer(game._id, { name: 'ann', userId: 'ann', submitted: true });
+    await insertPlayer(game._id, { name: 'out', userId: 'out', lives: 0 });
+    vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue();
+    const drive = vi.spyOn(CardLogic, 'driveAfterSubmitAsync');
+
+    await forceSubmitStragglersAsync(game._id, game.programRound);
+
+    expect(drive).not.toHaveBeenCalled();
+    expect(await Games.findOneAsync(game._id)).toEqual(game);
+  });
+
+  it.each([
+    ['is no longer programming', { gamePhase: GameState.PHASE.PLAY, timer: 0 }],
+    ['has a clock running again', { timer: 1, timerStartedAt: new Date() }],
+    ['has no clock at all', { timer: -1 }],
+  ])('submits for nobody when the game %s', async (_state, overrides) => {
+    const game = await insertGame(overrides);
+    const slow = await insertStraggler(game._id, 'slow');
+    vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue();
+    const mark = vi.spyOn(CardLogic, 'markSubmittedAsync');
+
+    await forceSubmitStragglersAsync(game._id, game.programRound);
+
+    expect(mark).not.toHaveBeenCalled();
+    expect((await Players.findOneAsync(slow._id)).submitted).toBe(false);
+    expect(await Games.findOneAsync(game._id)).toEqual(game);
+  });
+
+  // The callers sleep 2.5 s or await another game's whole turn first. By then this game
+  // can be a round further on, with its own clock expired and its own grace still open.
+  it('submits for nobody in the round after the one it was called for', async () => {
+    const game = await insertGame({ timer: 0, programRound: 4 });
+    const slow = await insertStraggler(game._id, 'slow');
+    vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue();
+    const mark = vi.spyOn(CardLogic, 'markSubmittedAsync');
+
+    await forceSubmitStragglersAsync(game._id, 3);
+
+    expect(mark).not.toHaveBeenCalled();
+    expect((await Players.findOneAsync(slow._id)).submitted).toBe(false);
+    expect(await Games.findOneAsync(game._id)).toEqual(game);
+  });
+
+  it('does not verify a straggler again who submitted between the fetch and the mark', async () => {
+    const game = await insertGame({ timer: 0 });
+    const quick = await insertStraggler(game._id, 'quick');
+    await insertStraggler(game._id, 'slow');
+    const nextPhase = vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue();
+    const mark = vi.spyOn(CardLogic, 'markSubmittedAsync');
+    // quick's own timer-0 submit: the write half only, as if its drive is still to come.
+    betweenFetchAndMark(() => CardLogic.markSubmittedAsync(quick));
+
+    await forceSubmitStragglersAsync(game._id, game.programRound);
+
+    expect(mark.mock.calls.map(([player]) => player.name)).toEqual(['quick', 'slow']);
+    // A second verify would have found the registers' cards gone from the hand, called
+    // them illegal and, with the hand empty, left every register EMPTY.
+    const cardsDoc = await Cards.findOneAsync({ playerId: quick._id });
+    expect([...cardsDoc.chosenCards].sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5]);
+    expect((await Players.findOneAsync(quick._id)).cards).toEqual(allRandom);
+    expect(nextPhase).toHaveBeenCalledTimes(1);
+  });
+
+  it('marks a straggler who powered up between the fetch and the mark from the fresh document', async () => {
+    const game = await insertGame({ timer: 0 });
+    // Still down from last turn and asked whether to stay down: no hand until it powers up.
+    const waking = await insertPlayer(game._id, {
+      name: 'waking',
+      userId: 'waking',
+      powerState: GameLogic.OFF,
+      optionalInstantPowerDown: true,
+      damage: 4,
+    });
+    await insertCards(waking._id, game._id, { userId: 'waking' });
+    vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue();
+    // What togglePowerDown does for it: power on, then the hand the deal held back.
+    betweenFetchAndMark(async () => {
+      await Players.updateAsync(waking._id, { $set: { powerState: GameLogic.ON } });
+      await Cards.updateAsync({ playerId: waking._id }, { $set: { handCards: [1, 2, 3, 4, 5] } });
+    });
+
+    await forceSubmitStragglersAsync(game._id, game.programRound);
+
+    const playerDoc = await Players.findOneAsync(waking._id);
+    expect(playerDoc.submitted).toBe(true);
+    // The stale document says powered down, and a powered-down submit repairs in full and
+    // programs nothing.
+    expect(playerDoc.damage).toBe(4);
+    expect(playerDoc.cards).toEqual(allRandom);
+    const cardsDoc = await Cards.findOneAsync({ playerId: waking._id });
+    expect([...cardsDoc.chosenCards].sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5]);
+  });
+});
+
+describe('scheduleAutoSubmit', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it.each([
+    ['a whole 90-second clock', 90_000, 90_000],
+    ['the 10 s a clock has left', 10_000, 10_000],
+  ])('ends the clock it was handed after %s', async (_label, delayMs, expected) => {
+    vi.useFakeTimers();
+    const startedAt = new Date();
+    const game = await insertGame({ timer: 1, timerStartedAt: startedAt });
+    // Everyone is in, so nothing is force-submitted and the 0 stays observable.
+    await insertPlayer(game._id, { submitted: true });
+
+    scheduleAutoSubmit(game._id, startedAt, delayMs);
+
+    await vi.advanceTimersByTimeAsync(expected - 1);
+    expect((await Games.findOneAsync(game._id)).timer).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await Games.findOneAsync(game._id)).toMatchObject({ timer: 0, timerStartedAt: null });
+    // Only the grace is left to run out.
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+// Two rules for the clock, one per mode. An untimed game arms it for the last player owing;
+// a timed game has the one clock its deal started, and nothing here may start another.
+describe('the clock outside the deal, by mode', () => {
+  afterEach(() => vi.useRealTimers());
+
+  // Three robots with full programs. Unless told otherwise `ann` has submitted, and `bob`
+  // and `cy` have not.
+  async function seedRound(gameOverrides, submitted = ['ann']) {
+    const game = await insertGame(gameOverrides);
+    const robots = {};
+    for (const name of ['ann', 'bob', 'cy']) {
+      robots[name] = await insertPlayer(game._id, {
+        name,
+        userId: name,
+        submitted: submitted.includes(name),
+      });
+      await insertCards(robots[name]._id, game._id, {
+        userId: name,
+        handCards: [1, 2, 3, 4, 5],
+        chosenCards: [1, 2, 3, 4, 5],
+      });
+    }
+    return { game, ...robots };
+  }
+
+  it('an untimed game arms the clock only once a single player still owes', async () => {
+    vi.useFakeTimers();
+    const { game, ann, bob } = await seedRound({ timedRounds: false }, []);
+
+    // Two still owe after this one.
+    await CardLogic.submitCardsAsync(ann);
+    expect(await Games.findOneAsync(game._id)).toEqual(game);
+    expect(vi.getTimerCount()).toBe(0);
+
+    await CardLogic.submitCardsAsync(bob);
+    const gameDoc = await Games.findOneAsync(game._id);
+    expect(gameDoc.timer).toBe(1);
+    expect(gameDoc.timerStartedAt).toBeInstanceOf(Date);
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  // The length the owner chose is a timed game's alone: the last-player clock is 30 s.
+  it('an untimed game runs the last-player clock for 30 s whatever its stored length', async () => {
+    vi.useFakeTimers();
+    const { game, bob } = await seedRound({ timedRounds: false, roundSeconds: 90 });
+
+    await CardLogic.submitCardsAsync(bob);
+    expect((await Games.findOneAsync(game._id)).timer).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(GameLogic.TIMER * 1000 - 1);
+    expect((await Games.findOneAsync(game._id)).timer).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect((await Games.findOneAsync(game._id)).timer).toBe(0);
+  });
+
+  it.each([
+    ['its clock is running', { timer: 1, timerStartedAt: new Date('2026-12-03T12:00:00Z') }],
+    // The grace after the expiry, where the untimed rule hands the last one a fresh 30 s.
+    ['its clock has expired', { timer: 0, timerStartedAt: null }],
+    ['it has no clock at all', { timer: -1, timerStartedAt: null }],
+  ])('a submit in a timed game arms nothing while %s', async (_label, clock) => {
+    vi.useFakeTimers();
+    const { game, bob } = await seedRound({ timedRounds: true, ...clock });
+    const nextPhase = vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue();
+
+    // Leaves `cy` as the only one owing.
+    await CardLogic.submitCardsAsync(bob);
+
+    expect((await Players.findOneAsync(bob._id)).submitted).toBe(true);
+    // Not one claim: the same clock, the same `step`.
+    expect(await Games.findOneAsync(game._id)).toEqual(game);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(nextPhase).not.toHaveBeenCalled();
+  });
+
+  it('the last submit in a timed game stops the clock and starts the turn', async () => {
+    const { game, bob, cy } = await seedRound({
+      timedRounds: true,
+      timer: 1,
+      timerStartedAt: new Date(),
+    });
+    const nextPhase = vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue();
+
+    await CardLogic.submitCardsAsync(bob);
+    await CardLogic.submitCardsAsync(cy);
+
+    expect(nextPhase).toHaveBeenCalledTimes(1);
+    expect(nextPhase).toHaveBeenCalledWith(game._id);
+    expect(await Games.findOneAsync(game._id)).toMatchObject({
+      timer: -1,
+      timerStartedAt: null,
+      step: game.step + 1,
+    });
+  });
+
+  // `leaveGame` and the drive read the count, and take 0 to mean "play the turn".
+  it('startTimerIfLastOwingAsync still answers with the count in a timed game', async () => {
+    const { game, bob, cy } = await seedRound({ timedRounds: true, timer: 0 });
+
+    expect(await startTimerIfLastOwingAsync(game)).toBe(2);
+    await Players.updateAsync(bob._id, { $set: { submitted: true } });
+    expect(await startTimerIfLastOwingAsync(game)).toBe(1);
+    await Players.updateAsync(cy._id, { $set: { submitted: true } });
+    expect(await startTimerIfLastOwingAsync(game)).toBe(0);
+
+    expect(await Games.findOneAsync(game._id)).toEqual(game);
   });
 });

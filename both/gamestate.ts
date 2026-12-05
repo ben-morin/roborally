@@ -1,7 +1,13 @@
 import { Games, type Game, type GameDoc, type SegmentSnapshot } from '../collections/games.ts';
 import { Players, type Player } from '../collections/players.ts';
 import { Board } from './board.ts';
-import { CardLogic, startTimerIfLastOwingAsync } from './cardlogic.ts';
+import {
+  CardLogic,
+  owingCountAsync,
+  scheduleAutoSubmit,
+  startTimerIfLastOwingAsync,
+} from './cardlogic.ts';
+import { clockSeconds } from './clock.ts';
 import { GameLogic } from './gamelogic.ts';
 import { shuffle } from './shuffle.ts';
 import { Tile } from './tile.ts';
@@ -191,18 +197,29 @@ async function playDealPhase(game: Game) {
     await CardLogic.dealCardsAsync(game, player);
   }
 
+  // A timed game starts its clock in the claim that opens PROGRAM, so no crash can leave a
+  // timed round without one. Counted before the claim for that reason, and safely: every
+  // `submitted` is saved above, and until the phase is PROGRAM nothing else writes one.
+  const timerStart = game.timedRounds && (await owingCountAsync(game._id)) > 0 ? new Date() : null;
   // Entering PROGRAM opens a new programming round. The counter gives every
   // submission a turn identity: playCards rejects a round number that no longer
   // matches, which is what stops a stale or replayed submit from a previous turn
   // from being accepted as this turn's program.
   const claimed = await game.advanceAsync({
-    $set: { gamePhase: GameState.PHASE.PROGRAM },
+    $set: {
+      gamePhase: GameState.PHASE.PROGRAM,
+      ...(timerStart ? { timer: 1, timerStartedAt: timerStart } : {}),
+    },
     $inc: { programRound: 1 },
   });
   if (!claimed) return;
+  if (timerStart) {
+    scheduleAutoSubmit(game._id, timerStart, clockSeconds(game) * 1000);
+    return;
+  }
   // The deal itself can leave one player, or nobody, still owing an answer: a robot that
   // announced power-down last turn is submitted here without being asked, and eliminated
-  // robots never answer at all.
+  // robots never answer at all. A timed game gets here only with nobody owing.
   if ((await startTimerIfLastOwingAsync(game)) === 0) {
     await game.nextGamePhaseAsync();
   }

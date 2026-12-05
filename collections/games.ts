@@ -162,6 +162,9 @@ export class Game {
         winner: player ? player.name : 'Nobody',
         ...(player ? { winnerUserId: player.userId } : {}),
         stopped: Date.now(),
+        // The clock stops with the game: the card panel counts down on `timer` alone.
+        timer: -1,
+        timerStartedAt: null,
       },
     });
   }
@@ -326,6 +329,10 @@ const schema = {
   boardName: String,
   min_player: Number,
   max_player: Number,
+  // The owner's choice until the start: every programming phase runs a clock, of
+  // `roundSeconds` (30, 60 or 90). The length is kept while the option is off.
+  timedRounds: Boolean,
+  roundSeconds: Number,
   // Player _ids, popped one at a time by the respawn phase.
   waitingForRespawn: [String],
   announce: Boolean,

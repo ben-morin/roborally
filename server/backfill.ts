@@ -21,6 +21,8 @@ export async function backfillAsync() {
   await repairEarlyGamesAsync();
   await backfillDeckSizeAsync();
   await backfillBoardNamesAsync();
+  await backfillTimedRoundsAsync();
+  await backfillRoundSecondsAsync();
 
   // Five fields on the game and one on the player used to be `Optional(AnyOf(X, Null))`
   // and are now required keys that may be null. A document written before that has the
@@ -183,6 +185,27 @@ export async function backfillBoardNamesAsync() {
     { multi: true }
   );
   if (dropped > 0) console.log(`Dropped boardId from ${dropped} game(s)`);
+}
+
+// Games created before the option existed are untimed, which is how they have always played.
+async function backfillTimedRoundsAsync() {
+  const backfilled = await Games.updateAsync(
+    { timedRounds: { $exists: false } },
+    { $set: { timedRounds: false } },
+    { multi: true }
+  );
+  if (backfilled > 0) console.log(`Backfilled timedRounds on ${backfilled} game(s)`);
+}
+
+// The length the option had before it could be chosen. Kept while the option is off, so
+// every game carries one.
+async function backfillRoundSecondsAsync() {
+  const backfilled = await Games.updateAsync(
+    { roundSeconds: { $exists: false } },
+    { $set: { roundSeconds: 30 } },
+    { multi: true }
+  );
+  if (backfilled > 0) console.log(`Backfilled roundSeconds on ${backfilled} game(s)`);
 }
 
 // One update per field, because the selector has to name the key that is missing and a

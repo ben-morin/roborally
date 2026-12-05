@@ -470,6 +470,22 @@ describe('the countdown', () => {
     expect(timerPill()).toHaveTextContent(`${GameLogic.TIMER - 10}`);
     expect(registers()[0]).toHaveTextContent(`${GameLogic.TIMER - 10}`);
     expect(countdownState()).toHaveAttribute('data-countdown', 'running');
+    expect(timerPill()).toHaveClass('bg-heart', 'text-white');
+    expect(timerPill()).not.toHaveClass('animate-timer-pulse');
+  });
+
+  // The owner's length is a timed game's alone; an untimed clock is 30 s whatever is stored.
+  it.each([
+    [true, 90, 80],
+    [false, 90, GameLogic.TIMER - 10],
+  ])('counts down from the length of the clock (timed %s, %i s stored)', async (timed, n, left) => {
+    await seat({ game: { ...startedAgo(10), timedRounds: timed, roundSeconds: n } });
+
+    renderAt(<CardPanel />);
+    firstTick();
+
+    expect(timerPill()).toHaveTextContent(`${left}`);
+    expect(registers()[0]).toHaveTextContent(`${left}`);
   });
 
   it('ticks once a second and stops when the panel goes away', async () => {
@@ -502,7 +518,7 @@ describe('the countdown', () => {
     firstTick();
 
     expect(timerPill()).toHaveTextContent('3');
-    expect(timerPill()).toHaveClass('animate-timer-pulse');
+    expect(timerPill()).toHaveClass('animate-timer-pulse', 'bg-countdown');
     expect(countdownState()).toHaveAttribute('data-countdown', 'urgent');
   });
 
@@ -524,6 +540,119 @@ describe('the countdown', () => {
 
     expect(timerPill()).toHaveTextContent(`${GameLogic.TIMER - 10}`);
     expect(countdownState()).not.toHaveAttribute('data-countdown');
+  });
+
+  // The old pulse, kept for an untimed game: the last 5 s, submitted or not.
+  it('still pulses the pill in the last 5 s of an untimed game after the submit', async () => {
+    await seat({ game: startedAgo(27), player: { submitted: true } });
+
+    renderAt(<CardPanel />);
+    firstTick();
+
+    expect(timerPill()).toHaveTextContent('3');
+    // The panel stays navy, where the heart red shows.
+    expect(timerPill()).toHaveClass('animate-timer-pulse', 'bg-heart');
+    expect(countdownState()).not.toHaveAttribute('data-countdown');
+  });
+
+  // A timed game's clock runs every round, so its red waits: from 10 s left in a 30-second
+  // game, from 30 s in a 60- or 90-second one.
+  describe('in a timed game', () => {
+    const timed = (roundSeconds: number, left: number) => ({
+      ...startedAgo(roundSeconds - left),
+      timedRounds: true,
+      roundSeconds,
+    });
+
+    it.each([
+      [30, 20, null],
+      [30, 11, null],
+      [30, 10, 'running'],
+      [30, 4, 'urgent'],
+      [60, 45, null],
+      [60, 20, 'running'],
+      [90, 31, null],
+      [90, 3, 'urgent'],
+    ])(
+      'colors a %i-second round with %i s left as %s for a player who owes cards',
+      async (roundSeconds, left, expected) => {
+        await seat({ game: timed(roundSeconds, left) });
+
+        renderAt(<CardPanel />);
+        firstTick();
+
+        expect(timerPill()).toHaveTextContent(`${left}`);
+        if (expected) expect(countdownState()).toHaveAttribute('data-countdown', expected);
+        else expect(countdownState()).not.toHaveAttribute('data-countdown');
+        const fill = { running: 'bg-heart', urgent: 'bg-countdown' }[expected ?? ''];
+        expect(timerPill()).toHaveClass(fill ?? 'bg-raised');
+        if (expected === 'urgent') expect(timerPill()).toHaveClass('animate-timer-pulse');
+        else expect(timerPill()).not.toHaveClass('animate-timer-pulse');
+      }
+    );
+
+    it.each([
+      [30, 8],
+      [30, 3],
+      [90, 20],
+    ])(
+      'keeps a %i-second round calm at %i s left for a player who has submitted',
+      async (roundSeconds, left) => {
+        await seat({ game: timed(roundSeconds, left), player: { submitted: true } });
+
+        renderAt(<CardPanel />);
+        firstTick();
+
+        expect(timerPill()).toHaveTextContent(`${left}`);
+        expect(timerPill()).not.toHaveClass('animate-timer-pulse');
+        expect(timerPill()).toHaveClass('bg-raised');
+        expect(countdownState()).not.toHaveAttribute('data-countdown');
+      }
+    );
+  });
+
+  // `timer: 1` from before the end cleared the clock: the game is over, so is the countdown.
+  it('shows no pill and no color for an ended game that still carries a running clock', async () => {
+    await seat({ game: { ...startedAgo(10), gamePhase: GameState.PHASE.ENDED } });
+
+    renderAt(<CardPanel />);
+    firstTick();
+
+    expect(timerPill()).not.toBeInTheDocument();
+    expect(countdownState()).not.toHaveAttribute('data-countdown');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('the timed rounds tag', () => {
+  const tag = () => screen.queryByText(/s rounds$/);
+
+  it.each([30, 60, 90])('names the length of a %i-second game', async (roundSeconds) => {
+    await seat({ game: { timedRounds: true, roundSeconds } });
+
+    renderAt(<CardPanel />);
+
+    expect(tag()).toHaveTextContent(`${roundSeconds}s rounds`);
+    // On its own line under the heading, not in the row with the heading and the pill.
+    expect(tag()?.parentElement).not.toContainElement(heading());
+  });
+
+  it('is not there in an untimed game', async () => {
+    await seat({ game: { timedRounds: false, roundSeconds: 60 } });
+
+    renderAt(<CardPanel />);
+
+    expect(tag()).not.toBeInTheDocument();
+  });
+
+  it('shows for a spectator too', async () => {
+    const game = (await insertGame({ timedRounds: true, roundSeconds: 60 }))!;
+    await loginAs('watcher');
+    setRoute(`/board/${game._id}`);
+
+    renderAt(<CardPanel />);
+
+    expect(tag()).toHaveTextContent('60s rounds');
   });
 });
 
@@ -578,6 +707,16 @@ describe('the auto-submit', () => {
   it('does not submit for a player who is out of the game', async () => {
     const call = vi.spyOn(Meteor, 'callAsync').mockResolvedValue(undefined);
     await seat({ game: { timer: 0 }, player: { lives: 0 } });
+
+    renderAt(<CardPanel />);
+
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  // `playCards` would refuse it, and the player would see the refusal in a dialog.
+  it('does not submit for an ended game that still carries an expired clock', async () => {
+    const call = vi.spyOn(Meteor, 'callAsync').mockResolvedValue(undefined);
+    await seat({ game: { timer: 0, gamePhase: GameState.PHASE.ENDED } });
 
     renderAt(<CardPanel />);
 

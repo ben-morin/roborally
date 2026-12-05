@@ -20,7 +20,7 @@ import { backfillAsync } from './backfill.ts';
 import { markBooted } from './boot.ts';
 import { startCron } from './cron.ts';
 import { buildHighscores } from './highscores.ts';
-import { resumeStalledTurnsAsync } from './resume.ts';
+import { rescheduleProgramTimersAsync, resumeStalledTurnsAsync } from './resume.ts';
 import './accounts.ts';
 import './publications.ts';
 
@@ -46,6 +46,9 @@ Meteor.startup(async () => {
   // first cron tick — with the same stall threshold, which is what keeps a booting
   // instance off a game a still-running one is driving during a rolling deploy.
   await resumeStalledTurnsAsync();
+  // The programming clocks the previous process was running, back on time rather than at
+  // the timer cron's first tick. See server/resume.ts.
+  await rescheduleProgramTimersAsync();
 
   console.info('Meteor.startup: main');
   startCron();

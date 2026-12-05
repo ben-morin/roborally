@@ -84,6 +84,70 @@ describe('GameList', () => {
     );
   });
 
+  describe('the timed rounds tag', () => {
+    // Inside the title, the row's first span; the meta text's <time> carries a title too.
+    const tag = (name: string) =>
+      screen
+        .getByRole('link', { name: new RegExp(`^${name}`) })
+        .firstElementChild?.querySelector('[title]');
+
+    it.each([30, 60, 90])('marks an open %i-second game beside its name', async (seconds) => {
+      await insertGame({
+        name: 'open',
+        started: false,
+        submitted: 1,
+        timedRounds: true,
+        roundSeconds: seconds,
+      });
+
+      renderAt(<GameList />);
+
+      expect(tag('open')).toHaveTextContent(`${seconds}s`);
+      expect(tag('open')).toHaveAttribute('title', `${seconds}-second rounds`);
+      // Read out in words, where the visible "60s" would be read as a decade.
+      expect(screen.getByRole('link', { name: /^open/ })).toHaveAccessibleName(
+        expect.stringContaining(`open${seconds}-second rounds`)
+      );
+    });
+
+    it('marks an active game too', async () => {
+      await insertGame({
+        name: 'running',
+        started: true,
+        submitted: 1,
+        timedRounds: true,
+        roundSeconds: 60,
+      });
+
+      renderAt(<GameList />);
+
+      expect(tag('running')).toHaveTextContent('60s');
+    });
+
+    it('leaves an untimed game and a finished timed game unmarked', async () => {
+      await insertGame({
+        name: 'plain',
+        started: false,
+        submitted: 1,
+        timedRounds: false,
+        roundSeconds: 60,
+      });
+      await insertGame({
+        name: 'done',
+        started: true,
+        winner: 'ann',
+        stopped: 1,
+        timedRounds: true,
+        roundSeconds: 60,
+      });
+
+      renderAt(<GameList />);
+
+      expect(tag('plain')).toBeNull();
+      expect(tag('done')).toBeNull();
+    });
+  });
+
   it('says so under each heading when there is nothing to list', () => {
     renderAt(<GameList />);
 

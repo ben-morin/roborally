@@ -1,6 +1,7 @@
 // The sweep's selection on its own: which games resumeStalledTurnsAsync hands to
 // GameState.resumeAsync and which it leaves alone. What resumeAsync then does to a game is
 // test/both/gamestate.test.js's business; the cron wiring is test/server/cron.test.js's.
+// At the end, the boot's other repair: the programming clocks a restart lost.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetFakeCollections } from '../setup.js';
 import { insertGame, insertPlayer } from '../helpers/fixtures.js';
@@ -11,6 +12,7 @@ import { Games, MAX_RESUME_ATTEMPTS } from '../../collections/games.ts';
 import {
   needsDriver,
   nudgeGameAsync,
+  rescheduleProgramTimersAsync,
   resumeStalledTurnsAsync,
   STALL_MS,
 } from '../../server/resume.ts';
@@ -352,5 +354,67 @@ describe('nudgeGameAsync', () => {
     const resume = spyResume();
     await expect(nudgeGameAsync('gone', 'u1')).resolves.toBe(false);
     expect(resume).not.toHaveBeenCalled();
+  });
+});
+
+// A clock is a timeout in the process that armed it, so a restart loses every one. Each
+// case seeds one player who has submitted, so nothing is force-submitted after the expiry
+// and the clock's own `timer: 0` write is what the test reads.
+describe('rescheduleProgramTimersAsync', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  async function runningClock(startedMsAgo, overrides = {}) {
+    const game = await insertGame({ timer: 1, timerStartedAt: ago(startedMsAgo), ...overrides });
+    await insertPlayer(game._id, { submitted: true });
+    return game;
+  }
+  const timerOf = async (game) => (await Games.findOneAsync(game._id)).timer;
+
+  it('fires a clock with 10 s left after 10 s', async () => {
+    const game = await runningClock(20_000);
+
+    await rescheduleProgramTimersAsync();
+
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(await timerOf(game)).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await Games.findOneAsync(game._id)).toMatchObject({ timer: 0, timerStartedAt: null });
+  });
+
+  it('gives a 90-second clock the rest of its own length', async () => {
+    const game = await runningClock(20_000, { timedRounds: true, roundSeconds: 90 });
+
+    await rescheduleProgramTimersAsync();
+
+    await vi.advanceTimersByTimeAsync(69_999);
+    expect(await timerOf(game)).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await timerOf(game)).toBe(0);
+  });
+
+  it('fires a clock that ran out while the server was down at once', async () => {
+    const game = await runningClock(45_000);
+
+    await rescheduleProgramTimersAsync();
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await timerOf(game)).toBe(0);
+  });
+
+  it('leaves every game without a running program clock alone', async () => {
+    await runningClock(20_000, { gamePhase: DEAL });
+    await runningClock(20_000, { gamePhase: ENDED });
+    await runningClock(20_000, { started: false });
+    await runningClock(20_000, { timer: 0 });
+    await runningClock(20_000, { timer: -1 });
+    await insertGame({ timer: 1, timerStartedAt: null });
+
+    await rescheduleProgramTimersAsync();
+
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

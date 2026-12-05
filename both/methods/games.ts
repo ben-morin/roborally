@@ -2,6 +2,7 @@ import './config.ts';
 import { createMethod } from 'meteor/jam:method';
 import { BoardBox } from '../board_box.ts';
 import { CardLogic, startTimerIfLastOwingAsync } from '../cardlogic.ts';
+import { isRoundSeconds } from '../clock.ts';
 import { gameNameProblem } from '../gameName.ts';
 import { GameLogic } from '../gamelogic.ts';
 import { GameState, buildHighscoresAsync } from '../gamestate.ts';
@@ -15,9 +16,10 @@ import { Games } from '../../collections/games.ts';
 import { Players } from '../../collections/players.ts';
 
 // The lobby and lifecycle surface: making a game, sitting down at one, leaving it,
-// cancelling it, choosing its board, starting it, and the two halves of a respawn.
+// cancelling it, choosing its board and its options, starting it, and the two halves of a
+// respawn.
 //
-// All eight take the app-wide `serverOnly: true` from ./config.ts — no stub is registered
+// All nine take the app-wide `serverOnly: true` from ./config.ts — no stub is registered
 // and no body runs in the browser. They live under `both/` anyway so the view modules can
 // import the functions instead of naming a method by string; the whole gain of jam:method
 // is that a typo is a build error rather than a 404 at click time.
@@ -117,6 +119,8 @@ export const createGame = createMethod({
       boardName: board.name,
       min_player: board.min_player,
       max_player: board.max_player,
+      timedRounds: false,
+      roundSeconds: 30,
       waitingForRespawn: [],
       announce: false,
       cardsToPlay: [],
@@ -208,12 +212,16 @@ export const leaveGame = createMethod({
     if (game.started) {
       const players = await Players.find({ gameId: game._id }).fetchAsync();
       if (players.length === 1) {
+        // Both endings stop the clock too: a leave mid-countdown would otherwise leave the
+        // last player's card panel counting down on a finished game.
         await Games.updateAsync(game._id, {
           $set: {
             gamePhase: GameState.PHASE.ENDED,
             winner: players[0].name,
             winnerUserId: players[0].userId,
             stopped: new Date().getTime(),
+            timer: -1,
+            timerStartedAt: null,
           },
         });
         await buildHighscoresAsync();
@@ -224,6 +232,8 @@ export const leaveGame = createMethod({
             gamePhase: GameState.PHASE.ENDED,
             winner: 'Nobody',
             stopped: new Date().getTime(),
+            timer: -1,
+            timerStartedAt: null,
           },
         });
       } else if (game.gamePhase === GameState.PHASE.PROGRAM) {
@@ -311,6 +321,38 @@ export const selectBoard = createMethod({
   },
 });
 
+// The same lifetime as the board: the owner's to change until the start. A plain write, not
+// a claim — nothing drives an unstarted game.
+export const setTimedRounds = createMethod({
+  name: 'setTimedRounds',
+  validate: checkArgsWith(schemas.setTimedRounds),
+  async run({ gameId, timedRounds, roundSeconds }: Doc<typeof schemas.setTimedRounds>) {
+    // Logged in, as in createGame above.
+    const user = (await Meteor.userAsync())!;
+    const game = await Games.findOneAsync(gameId);
+    if (!game) throw new Meteor.Error(404, 'Game id not found!');
+
+    if (game.userId !== user._id) {
+      throw new Meteor.Error(403, 'Only the owner can change the game options.');
+    }
+    if (game.started) throw new Meteor.Error(409, 'Game already started.');
+    if (!isRoundSeconds(roundSeconds)) {
+      throw new Meteor.Error(400, 'Rounds must be 30, 60 or 90 seconds.');
+    }
+    // A double click or a stale tab: nothing changes, so nothing is written or announced.
+    if (game.timedRounds === timedRounds && game.roundSeconds === roundSeconds) return;
+
+    await Games.updateAsync(game._id, { $set: { timedRounds, roundSeconds } });
+    // Only what a player can see: a length picked while the option is off shows nowhere.
+    const author = getUsername(user);
+    if (timedRounds) {
+      await game.chatAsync(`${author} chose ${roundSeconds}-second rounds`);
+    } else if (game.timedRounds) {
+      await game.chatAsync(`${author} turned timed rounds off`);
+    }
+  },
+});
+
 export const startGame = createMethod({
   name: 'startGame',
   validate: checkArgsWith(schemas.startGame),
@@ -347,7 +389,9 @@ export const startGame = createMethod({
       player.start = start;
       await player.saveAsync();
     }
-    await game.chatAsync('Game started');
+    await game.chatAsync(
+      game.timedRounds ? `Game started — ${game.roundSeconds}-second rounds` : 'Game started'
+    );
     await GameState.nextGamePhaseAsync(gameId);
   },
 });
