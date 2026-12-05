@@ -22,7 +22,7 @@ import { CHAT_GRACE_MS } from '../../both/methods/chat.ts';
 import { Cards } from '../../collections/cards.ts';
 import { Chat } from '../../collections/chat.ts';
 import { Decks } from '../../collections/deck.ts';
-import { Games } from '../../collections/games.ts';
+import { Game, Games } from '../../collections/games.ts';
 import { Highscores } from '../../collections/highscores.ts';
 import { Players } from '../../collections/players.ts';
 
@@ -167,6 +167,7 @@ describe('createGame', () => {
       timerStartedAt: null,
       respawnPlayerId: null,
       respawnUserId: null,
+      respawnClockAt: null,
       selectOptions: null,
       announceCard: null,
     });
@@ -1218,41 +1219,214 @@ describe('playCards', () => {
 });
 
 describe('respawn selection', () => {
-  it('moves on to the direction step', async () => {
-    const respawn = vi.spyOn(GameLogic, 'respawnPlayerAtPosAsync').mockResolvedValue();
-    vi.spyOn(GameState, 'nextRespawnPhaseAsync').mockResolvedValue();
+  const { CHOOSE_POSITION, CHOOSE_DIRECTION } = GameState.RESPAWN_PHASE;
+  const SQUARES = [
+    { x: 3, y: 4 },
+    { x: 4, y: 5 },
+  ];
+  const FACINGS = [
+    { x: 3, y: 3, dir: GameLogic.UP },
+    { x: 2, y: 4, dir: GameLogic.LEFT },
+  ];
+
+  const CLOCK = new Date('2026-12-04T12:00:00Z');
+  // Where the robot is when each choice comes up: parked in the row under the board for a
+  // square, standing on the board for a direction, and waiting to reenter in both.
+  const parked = () => ({ x: 0, y: BoardBox.getBoard('default').height });
+  const STANDING = { x: 3, y: 4 };
+
+  // A game waiting on the caller's robot, with its options on the table and its clock running.
+  async function waitingOn(respawnPhase, overrides = {}, robot = {}) {
     const user = await loginAs();
-    const gameId = await Games.insertAsync({
-      boardName: 'default',
-      respawnPhase: GameState.RESPAWN_PHASE.CHOOSE_POSITION,
-      step: 0,
+    const gameId = await Games.insertAsync({ boardName: 'default', step: 0 });
+    const playerId = await Players.insertAsync({
+      gameId,
+      userId: user._id,
+      name: 'ben',
+      lives: 2,
+      needsRespawn: true,
+      position: respawnPhase === CHOOSE_POSITION ? parked() : STANDING,
+      direction: GameLogic.UP,
+      ...robot,
     });
-    await Players.insertAsync({ gameId, userId: user._id, name: 'ben' });
+    await Games.updateAsync(gameId, {
+      $set: {
+        gamePhase: GameState.PHASE.RESPAWN,
+        respawnPhase,
+        respawnPlayerId: playerId,
+        respawnUserId: user._id,
+        respawnClockAt: CLOCK,
+        selectOptions: respawnPhase === CHOOSE_POSITION ? SQUARES : FACINGS,
+        ...overrides,
+      },
+    });
+    return gameId;
+  }
+
+  const robotOf = (gameId) => Players.findOneAsync({ gameId });
+
+  // The robot's write is real, so a refusal can be shown to write nothing; the two drives
+  // are stubbed, since each would run on into the phase machine.
+  function spyOnTheTurn() {
+    return {
+      robot: vi.spyOn(Players, 'updateAsync'),
+      respawnPhase: vi.spyOn(GameState, 'nextRespawnPhaseAsync').mockResolvedValue(),
+      gamePhase: vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue(),
+    };
+  }
+
+  const position = (gameId, square = SQUARES[0]) =>
+    call('selectRespawnPosition', { gameId, ...square });
+  const direction = (gameId, dir = GameLogic.LEFT) =>
+    call('selectRespawnDirection', { gameId, direction: dir });
+
+  it('places the robot, then moves on to the direction step', async () => {
+    const turn = spyOnTheTurn();
+    const gameId = await waitingOn(CHOOSE_POSITION);
 
     // The client converts the DOM data attributes; the method's schema says Number.
-    await call('selectRespawnPosition', { gameId: gameId, x: 3, y: 4 });
+    await position(gameId);
 
-    expect(respawn).toHaveBeenCalledTimes(1);
-    expect(respawn.mock.calls[0].slice(1)).toEqual([3, 4]);
-    // The phase change is a claim, so it moves `step` along.
+    // Placed, and still waiting to reenter: the direction is the second half.
+    expect(await robotOf(gameId)).toMatchObject({ position: SQUARES[0], needsRespawn: true });
+    // One claim: the squares come off the board until the directions land. The clock is
+    // the robot's, not the choice's, so it runs on.
     expect(await Games.findOneAsync(gameId)).toMatchObject({
-      respawnPhase: GameState.RESPAWN_PHASE.CHOOSE_DIRECTION,
+      respawnPhase: CHOOSE_DIRECTION,
+      selectOptions: null,
+      respawnClockAt: CLOCK,
       step: 1,
     });
     expect(await messages(gameId)).toEqual(['ben chose position']);
+    expect(turn.respawnPhase).toHaveBeenCalledWith(gameId);
   });
 
-  it('returns to the game phase machine', async () => {
-    const respawn = vi.spyOn(GameLogic, 'respawnPlayerWithDirAsync').mockResolvedValue();
-    const nextPhase = vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue();
-    const user = await loginAs();
-    const gameId = await Games.insertAsync({ boardName: 'default' });
-    await Players.insertAsync({ gameId, userId: user._id, name: 'ben' });
+  it('turns the robot, then hands the next robot to the game phase machine', async () => {
+    const turn = spyOnTheTurn();
+    const gameId = await waitingOn(CHOOSE_DIRECTION);
 
-    await call('selectRespawnDirection', { gameId: gameId, direction: GameLogic.LEFT });
+    await direction(gameId);
 
-    expect(respawn.mock.calls[0][1]).toBe(GameLogic.LEFT);
-    expect(nextPhase).toHaveBeenCalledWith(gameId);
+    expect(await robotOf(gameId)).toMatchObject({
+      position: STANDING,
+      direction: GameLogic.LEFT,
+      needsRespawn: false,
+    });
+    // No robot picked: the respawn queue's own "next robot" state. Its clock ends here.
+    expect(await Games.findOneAsync(gameId)).toMatchObject({
+      respawnPlayerId: null,
+      respawnUserId: null,
+      selectOptions: null,
+      respawnClockAt: null,
+      step: 1,
+    });
+    expect(await messages(gameId)).toEqual(['ben reentered the race']);
+    expect(turn.gamePhase).toHaveBeenCalledWith(gameId);
+  });
+
+  // The clock's timeout gives the same two answers, and nothing makes the robot's write and
+  // the claim one. A robot the other side already placed or turned stays as it is.
+  it('leaves a robot that is no longer parked on the square it has', async () => {
+    spyOnTheTurn();
+    const gameId = await waitingOn(CHOOSE_POSITION, {}, { position: SQUARES[1] });
+
+    await position(gameId);
+
+    expect((await robotOf(gameId)).position).toEqual(SQUARES[1]);
+    expect((await Games.findOneAsync(gameId)).respawnPhase).toBe(CHOOSE_DIRECTION);
+  });
+
+  it('leaves a robot that has already reentered facing the way it faces', async () => {
+    spyOnTheTurn();
+    const gameId = await waitingOn(CHOOSE_DIRECTION, {}, { needsRespawn: false });
+
+    await direction(gameId);
+
+    expect((await robotOf(gameId)).direction).toBe(GameLogic.UP);
+    expect((await Games.findOneAsync(gameId)).respawnPlayerId).toBeNull();
+  });
+
+  // Each refusal must leave the game exactly as it was: no robot moved, no claim, no drive.
+  async function expectRefused(promise, error, gameId, turn) {
+    const before = await Games.findOneAsync(gameId);
+    await expect(promise).rejects.toMatchObject({ error });
+    expect(await Games.findOneAsync(gameId)).toEqual(before);
+    for (const spy of Object.values(turn)) expect(spy).not.toHaveBeenCalled();
+    expect(await messages(gameId)).toEqual([]);
+  }
+
+  // The console case: the direction call used to drive the game on whatever its phase, so
+  // during programming it started the turn before the other players had submitted.
+  it.each([
+    ['programming', { gamePhase: GameState.PHASE.PROGRAM }],
+    ['a turn playing', { gamePhase: GameState.PHASE.PLAY }],
+    ['the options not yet written', { selectOptions: null }],
+  ])('refuses both choices during %s with a 409', async (_, overrides) => {
+    const turn = spyOnTheTurn();
+    const positionGame = await waitingOn(CHOOSE_POSITION, overrides);
+    await expectRefused(position(positionGame), 409, positionGame, turn);
+
+    const directionGame = await waitingOn(CHOOSE_DIRECTION, overrides);
+    await expectRefused(direction(directionGame), 409, directionGame, turn);
+  });
+
+  it('refuses each choice during the other one with a 409', async () => {
+    const turn = spyOnTheTurn();
+    const choosingDirection = await waitingOn(CHOOSE_DIRECTION);
+    await expectRefused(position(choosingDirection), 409, choosingDirection, turn);
+
+    const choosingPosition = await waitingOn(CHOOSE_POSITION);
+    await expectRefused(direction(choosingPosition), 409, choosingPosition, turn);
+  });
+
+  it('refuses a player whose robot is not the one reentering with a 403', async () => {
+    const turn = spyOnTheTurn();
+    const positionGame = await waitingOn(CHOOSE_POSITION, { respawnPlayerId: 'someone-else' });
+    await expect(position(positionGame)).rejects.toMatchObject({
+      error: 403,
+      reason: 'It is not your robot that is reentering.',
+    });
+
+    const directionGame = await waitingOn(CHOOSE_DIRECTION, { respawnPlayerId: 'someone-else' });
+    await expectRefused(direction(directionGame), 403, directionGame, turn);
+  });
+
+  it('refuses a square that is not on offer with a 400', async () => {
+    const turn = spyOnTheTurn();
+    const gameId = await waitingOn(CHOOSE_POSITION);
+
+    // The right x with the wrong y, so the check has to compare both.
+    await expectRefused(position(gameId, { x: 3, y: 5 }), 400, gameId, turn);
+    await expect(position(gameId, { x: 0, y: 0 })).rejects.toMatchObject({
+      reason: 'That square is not on offer.',
+    });
+  });
+
+  it('refuses a direction that is not on offer with a 400', async () => {
+    const turn = spyOnTheTurn();
+    const gameId = await waitingOn(CHOOSE_DIRECTION);
+
+    await expectRefused(direction(gameId, GameLogic.DOWN), 400, gameId, turn);
+    await expect(direction(gameId, GameLogic.RIGHT)).rejects.toMatchObject({
+      reason: 'That direction is not on offer.',
+    });
+  });
+
+  it.each([
+    ['position', CHOOSE_POSITION, position],
+    ['direction', CHOOSE_DIRECTION, direction],
+  ])('stops a second %s send that loses the claim', async (_, respawnPhase, choose) => {
+    const turn = spyOnTheTurn();
+    const gameId = await waitingOn(respawnPhase);
+    // Another send claimed between this one's read and its claim.
+    const advance = vi.spyOn(Game.prototype, 'advanceAsync').mockResolvedValue(false);
+
+    await choose(gameId);
+
+    expect(advance).toHaveBeenCalledTimes(1);
+    expect(await messages(gameId)).toEqual([]);
+    expect(turn.respawnPhase).not.toHaveBeenCalled();
+    expect(turn.gamePhase).not.toHaveBeenCalled();
   });
 
   // Both methods used to dereference whatever the lookups returned: an anonymous caller
@@ -1262,32 +1436,16 @@ describe('respawn selection', () => {
     logout();
     const gameId = await Games.insertAsync({ boardName: 'default' });
 
-    await expect(
-      call('selectRespawnPosition', { gameId: gameId, x: 3, y: 4 })
-    ).rejects.toMatchObject({
-      error: 401,
-    });
-    await expect(
-      call('selectRespawnDirection', { gameId: gameId, direction: GameLogic.LEFT })
-    ).rejects.toMatchObject({
-      error: 401,
-    });
+    await expect(position(gameId)).rejects.toMatchObject({ error: 401 });
+    await expect(direction(gameId)).rejects.toMatchObject({ error: 401 });
   });
 
   it('refuses a caller who holds no robot in that game', async () => {
     await loginAs();
     const gameId = await Games.insertAsync({ boardName: 'default' });
 
-    await expect(
-      call('selectRespawnPosition', { gameId: gameId, x: 3, y: 4 })
-    ).rejects.toMatchObject({
-      error: 404,
-    });
-    await expect(
-      call('selectRespawnDirection', { gameId: gameId, direction: GameLogic.LEFT })
-    ).rejects.toMatchObject({
-      error: 404,
-    });
+    await expect(position(gameId)).rejects.toMatchObject({ error: 404 });
+    await expect(direction(gameId)).rejects.toMatchObject({ error: 404 });
   });
 });
 

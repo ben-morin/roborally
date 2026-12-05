@@ -1,18 +1,23 @@
 // The sweep's selection on its own: which games resumeStalledTurnsAsync hands to
 // GameState.resumeAsync and which it leaves alone. What resumeAsync then does to a game is
 // test/both/gamestate.test.js's business; the cron wiring is test/server/cron.test.js's.
-// At the end, the boot's other repair: the programming clocks a restart lost.
+// At the end, the boot's other repair: the programming and respawn clocks a restart lost.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetFakeCollections } from '../setup.js';
 import { insertGame, insertPlayer } from '../helpers/fixtures.js';
+import { stubBoard } from '../helpers/board.js';
+import { RESPAWN_SECONDS } from '../../both/clock.ts';
+import { GameLogic } from '../../both/gamelogic.ts';
 import { GameState } from '../../both/gamestate.ts';
 import { Chat } from '../../collections/chat.ts';
 import { markBooted } from '../../server/boot.ts';
 import { Games, MAX_RESUME_ATTEMPTS } from '../../collections/games.ts';
+import { Players } from '../../collections/players.ts';
 import {
   needsDriver,
   nudgeGameAsync,
   rescheduleProgramTimersAsync,
+  rescheduleRespawnClocksAsync,
   resumeStalledTurnsAsync,
   STALL_MS,
 } from '../../server/resume.ts';
@@ -38,6 +43,33 @@ describe('needsDriver', () => {
     [ENDED, {}, false],
   ])('%s %j → %s', (gamePhase, rest, expected) => {
     expect(needsDriver({ gamePhase, ...rest })).toBe(expected);
+  });
+
+  // Options on the table are the player's move only while the robot's clock runs.
+  it.each([
+    ['a clock with a millisecond left', RESPAWN_SECONDS * 1000 - 1, false],
+    ['a clock that has just run out', RESPAWN_SECONDS * 1000, true],
+    ['a clock long past', RESPAWN_SECONDS * 5000, true],
+  ])('respawn with options on the table and %s → %s', (_clock, elapsedMs, expected) => {
+    const waiting = {
+      gamePhase: RESPAWN,
+      respawnPlayerId: 'p1',
+      selectOptions: [{ x: 1, y: 1 }],
+      respawnClockAt: ago(elapsedMs),
+    };
+
+    expect(needsDriver(waiting, NOW.getTime())).toBe(expected);
+  });
+
+  it('a respawn with options and no clock is never the server’s to drive', () => {
+    const waiting = {
+      gamePhase: RESPAWN,
+      respawnPlayerId: 'p1',
+      selectOptions: [{ x: 1, y: 1 }],
+      respawnClockAt: null,
+    };
+
+    expect(needsDriver(waiting, NOW.getTime() + 1e9)).toBe(false);
   });
 });
 
@@ -102,6 +134,27 @@ describe('resumeStalledTurnsAsync', () => {
 
     expect(resume).toHaveBeenCalledTimes(1);
     expect(resume).toHaveBeenCalledWith(noOptions._id);
+  });
+
+  // The clock on a reentering robot's choice ends in a timeout, and a timeout dies with its
+  // process. Past the clock, the options on the table are waiting on the server.
+  it('hands over a respawn whose clock has run out, and leaves one still running', async () => {
+    const resume = spyResume();
+    const waiting = {
+      gamePhase: RESPAWN,
+      respawnPlayerId: 'p1',
+      selectOptions: [{ x: 1, y: 1 }],
+      lastStepAt: ago(STALL_MS * 2),
+    };
+    const past = await insertGame({ ...waiting, respawnClockAt: ago(RESPAWN_SECONDS * 1000) });
+    await insertGame({ ...waiting, respawnClockAt: ago(RESPAWN_SECONDS * 1000 - 1) });
+    // The clock is read against the sweep's own `now`, as the stall is.
+    await insertGame({ ...waiting, respawnClockAt: new Date(NOW.getTime() + 1) });
+
+    await sweep();
+
+    expect(resume).toHaveBeenCalledTimes(1);
+    expect(resume).toHaveBeenCalledWith(past._id);
   });
 
   it('measures the stall from the `now` it is given', async () => {
@@ -414,6 +467,74 @@ describe('rescheduleProgramTimersAsync', () => {
     await insertGame({ timer: 1, timerStartedAt: null });
 
     await rescheduleProgramTimersAsync();
+
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+// The same repair for the clock on a reentering robot's choice. The robot here stands on
+// its archive and owes only its direction, so the clock's end is one write to read: it
+// faces up and is back in the race.
+describe('rescheduleRespawnClocksAsync', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    stubBoard();
+    // What follows the reentry is the phase machine's own business.
+    vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  async function choosing(startedMsAgo, overrides = {}) {
+    const game = await insertGame({
+      gamePhase: RESPAWN,
+      respawnPhase: GameState.RESPAWN_PHASE.CHOOSE_DIRECTION,
+      selectOptions: [{ x: 2, y: 1, dir: GameLogic.UP }],
+      respawnClockAt: ago(startedMsAgo),
+      ...overrides,
+    });
+    const robot = await insertPlayer(game._id, {
+      needsRespawn: true,
+      position: { x: 2, y: 2 },
+      direction: GameLogic.DOWN,
+    });
+    await Games.updateAsync(game._id, { $set: { respawnPlayerId: robot._id } });
+    return robot._id;
+  }
+  const reentered = async (robotId) => !(await Players.findOneAsync(robotId)).needsRespawn;
+
+  it('answers a clock with 10 s left after 10 s', async () => {
+    const robotId = await choosing(20_000);
+
+    await rescheduleRespawnClocksAsync();
+
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(await reentered(robotId)).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await Players.findOneAsync(robotId)).toMatchObject({
+      direction: GameLogic.UP,
+      needsRespawn: false,
+    });
+  });
+
+  it('answers a clock that ran out while the server was down at once', async () => {
+    const robotId = await choosing(45_000);
+
+    await rescheduleRespawnClocksAsync();
+
+    await vi.advanceTimersByTimeAsync(10);
+    expect(await reentered(robotId)).toBe(true);
+  });
+
+  it('leaves every game without a running respawn clock alone', async () => {
+    await choosing(20_000, { gamePhase: PROGRAM });
+    await choosing(20_000, { gamePhase: ENDED });
+    await choosing(20_000, { started: false });
+    await choosing(20_000, { respawnClockAt: null });
+    // No options yet: computing them is what schedules the clock's end.
+    await choosing(20_000, { selectOptions: null });
+
+    await rescheduleRespawnClocksAsync();
 
     expect(vi.getTimerCount()).toBe(0);
   });

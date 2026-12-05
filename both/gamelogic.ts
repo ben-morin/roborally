@@ -45,7 +45,7 @@ interface GameLogicSurface {
   executeRepairs: typeof executeRepairs;
   shootRobotLaserAsync: typeof shootRobotLaserAsync;
   respawnPlayerAtPosAsync: typeof respawnPlayerAtPosAsync;
-  respawnPlayerWithDirAsync: typeof respawnPlayerWithDirAsync;
+  closeParkingGapAsync: typeof closeParkingGapAsync;
 }
 
 export const GameLogic = {
@@ -586,12 +586,6 @@ async function closeParkingGapAsync(leaver: Player) {
   }
 }
 
-async function respawnPlayerWithDirAsync(player: Player, dir: number) {
-  player.direction = dir;
-  player.needsRespawn = false;
-  await player.saveAsync();
-}
-
 Object.assign(GameLogic, {
   playCard,
   executeRollers,
@@ -602,5 +596,5 @@ Object.assign(GameLogic, {
   executeRepairs,
   shootRobotLaserAsync,
   respawnPlayerAtPosAsync,
-  respawnPlayerWithDirAsync,
+  closeParkingGapAsync,
 });

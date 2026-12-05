@@ -1,7 +1,13 @@
 // The card panel's countdown colors. Every game goes dark red, then bright red for the last
 // 5 s, and only for a player who still owes cards; where the dark red starts is what differs.
 import { describe, expect, it } from 'vitest';
-import { countdownState, darkRedFrom, pillUrgent } from '../../client/lib/countdown.ts';
+import {
+  countdownState,
+  darkRedFrom,
+  pillUrgent,
+  respawnCountdownState,
+  respawnPillUrgent,
+} from '../../client/lib/countdown.ts';
 
 const owing = { running: true, owing: true };
 const untimed = { timed: false, roundSeconds: 30 };
@@ -75,4 +81,21 @@ describe('pillUrgent', () => {
       expect(pillUrgent({ ...clock, owing: false, timeLeft: 3 })).toBe(false);
     }
   );
+});
+
+// The clock on a reentering robot's choice: everybody seated sees it count, and only the
+// player who has to choose sees red, for the last 5 s.
+describe('respawnCountdownState and respawnPillUrgent', () => {
+  it.each([
+    ['the chooser, 30 s left', true, 30, undefined],
+    ['the chooser, 10 s left', true, 10, undefined],
+    ['the chooser, 6 s left', true, 6, undefined],
+    ['the chooser, 5 s left', true, 5, 'urgent'],
+    ['the chooser, 1 s left', true, 1, 'urgent'],
+    ['another player, 10 s left', false, 10, undefined],
+    ['another player, 4 s left', false, 4, undefined],
+  ])('%s → %s', (_label, choosing, timeLeft, expected) => {
+    expect(respawnCountdownState({ choosing, timeLeft })).toBe(expected);
+    expect(respawnPillUrgent({ choosing, timeLeft })).toBe(expected === 'urgent');
+  });
 });

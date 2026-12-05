@@ -15,6 +15,7 @@ vi.mock('../../client/helper/modalDialogs.ts', () => ({
 import { CardPanel } from '../../client/views/cards/CardPanel.tsx';
 import { modalAlert } from '../../client/helper/modalDialogs.ts';
 import { CardLogic } from '../../both/cardlogic.ts';
+import { RESPAWN_SECONDS } from '../../both/clock.ts';
 import { GameLogic } from '../../both/gamelogic.ts';
 import { GameState } from '../../both/gamestate.ts';
 import { Cards } from '../../collections/cards.ts';
@@ -621,6 +622,134 @@ describe('the countdown', () => {
     expect(timerPill()).not.toBeInTheDocument();
     expect(countdownState()).not.toHaveAttribute('data-countdown');
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+// The clock on a reentering robot's choice, in every game. The server answers when it ends;
+// the panel only shows it: a pill for everybody seated, red for the player who must choose.
+describe('the respawn countdown', () => {
+  const { CHOOSE_POSITION, CHOOSE_DIRECTION } = GameState.RESPAWN_PHASE;
+  const choosing = (left: number, respawnUserId = 'me', overrides: Overrides = {}) => ({
+    gamePhase: GameState.PHASE.RESPAWN,
+    respawnPhase: CHOOSE_POSITION,
+    respawnPlayerId: 'p1',
+    respawnUserId,
+    selectOptions: [{ x: 1, y: 1 }],
+    respawnClockAt: new Date(Date.now() - (RESPAWN_SECONDS - left) * 1000),
+    ...overrides,
+  });
+
+  beforeEach(() => vi.useFakeTimers());
+
+  const firstTick = () => act(() => vi.advanceTimersByTime(0));
+
+  it('counts down calmly for the chooser while more than 5 s are left', async () => {
+    await seat({ game: choosing(10) });
+
+    renderAt(<CardPanel />);
+    firstTick();
+
+    expect(timerPill()).toHaveTextContent('10');
+    expect(timerPill()).toHaveClass('bg-raised');
+    expect(timerPill()).not.toHaveClass('animate-timer-pulse');
+    expect(countdownState()).not.toHaveAttribute('data-countdown');
+  });
+
+  it('turns the chooser’s panel urgent and pulses the pill in the last 5 s', async () => {
+    await seat({ game: choosing(4) });
+
+    renderAt(<CardPanel />);
+    firstTick();
+
+    expect(timerPill()).toHaveTextContent('4');
+    expect(timerPill()).toHaveClass('animate-timer-pulse', 'bg-countdown');
+    expect(countdownState()).toHaveAttribute('data-countdown', 'urgent');
+  });
+
+  it('shows another player the count and no red, even in the last 5 s', async () => {
+    await seat({ game: choosing(4, 'someone-else') });
+
+    renderAt(<CardPanel />);
+    firstTick();
+
+    expect(timerPill()).toHaveTextContent('4');
+    expect(timerPill()).toHaveClass('bg-raised');
+    expect(timerPill()).not.toHaveClass('animate-timer-pulse');
+    expect(countdownState()).not.toHaveAttribute('data-countdown');
+  });
+
+  it('shows a spectator no pill and no red', async () => {
+    const game = (await insertGame(choosing(4, 'someone-else')))!;
+    await loginAs('watcher');
+    setRoute(`/board/${game._id}`);
+
+    renderAt(<CardPanel />);
+    firstTick();
+
+    expect(timerPill()).not.toBeInTheDocument();
+    expect(countdownState()).not.toHaveAttribute('data-countdown');
+  });
+
+  it('shows a player who is out of the game nothing either', async () => {
+    await seat({ game: choosing(4, 'someone-else'), player: { lives: 0 } });
+
+    renderAt(<CardPanel />);
+    firstTick();
+
+    expect(timerPill()).not.toBeInTheDocument();
+  });
+
+  it('ticks once a second and stops when the panel goes away', async () => {
+    await seat({ game: choosing(20) });
+
+    const { unmount } = renderAt(<CardPanel />);
+    firstTick();
+    act(() => vi.advanceTimersByTime(2000));
+
+    expect(timerPill()).toHaveTextContent('18');
+
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  // One clock for the square and the direction: it shows through the moment between the
+  // two, when the squares are gone and the directions have not landed.
+  it('keeps counting between the square and the direction', async () => {
+    await seat({
+      game: choosing(4, 'me', { respawnPhase: CHOOSE_DIRECTION, selectOptions: null }),
+    });
+
+    renderAt(<CardPanel />);
+    firstTick();
+
+    expect(timerPill()).toHaveTextContent('4');
+    expect(countdownState()).toHaveAttribute('data-countdown', 'urgent');
+  });
+
+  it.each([
+    ['no clock on the game', { respawnClockAt: null }],
+    ['a game that has left the respawn phase', { gamePhase: GameState.PHASE.PLAY }],
+    ['a game that ended mid-choice', { gamePhase: GameState.PHASE.ENDED }],
+  ])('shows no pill, no red and runs no ticker with %s', async (_case, overrides) => {
+    await seat({ game: choosing(4, 'me', overrides) });
+
+    renderAt(<CardPanel />);
+
+    expect(vi.getTimerCount()).toBe(0);
+    expect(timerPill()).not.toBeInTheDocument();
+    expect(countdownState()).not.toHaveAttribute('data-countdown');
+  });
+
+  it('sends no submit when the respawn clock runs out', async () => {
+    const call = vi.spyOn(Meteor, 'callAsync').mockResolvedValue(undefined);
+    await seat({ game: choosing(1) });
+
+    renderAt(<CardPanel />);
+    firstTick();
+    act(() => vi.advanceTimersByTime(3000));
+
+    expect(timerPill()).not.toBeInTheDocument();
+    expect(call).not.toHaveBeenCalled();
   });
 });
 

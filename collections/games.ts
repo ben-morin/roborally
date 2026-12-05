@@ -347,6 +347,9 @@ const schema = {
   // Whose robot the respawn phase is placing, and who gets to place it.
   respawnPlayerId: AnyOf(String, Null),
   respawnUserId: AnyOf(String, Null),
+  // When the clock on that robot's choices started; null while none runs. One clock for the
+  // square and the direction together. See `autoRespawnIfTimedOutAsync` in both/gamestate.ts.
+  respawnClockAt: AnyOf(Date, Null),
   // Respawn tiles offered to the player. `dir` only in the choose-direction round.
   selectOptions: AnyOf([{ x: Number, y: Number, dir: Optional(Number) }], Null),
   // The card currently being announced, one at a time as a register plays.

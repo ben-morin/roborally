@@ -50,3 +50,22 @@ export function pillUrgent(input: CountdownInput) {
   if (!input.timed) return input.timeLeft <= URGENT_FROM;
   return countdownState(input) === 'urgent';
 }
+
+export interface RespawnCountdownInput {
+  // This reader's robot is the one that reenters, and its clock is running.
+  choosing: boolean;
+  timeLeft: number;
+}
+
+/**
+ * The panel's `data-countdown` while a robot reenters: the bright red alone, for the last
+ * 5 s, and only for the player who has to choose. Everybody else is just waiting.
+ */
+export function respawnCountdownState({ choosing, timeLeft }: RespawnCountdownInput): Countdown {
+  return choosing && timeLeft <= URGENT_FROM ? 'urgent' : undefined;
+}
+
+/** Whether the pill pulses on a respawn clock: with the bright red panel, so for the chooser. */
+export function respawnPillUrgent(input: RespawnCountdownInput) {
+  return respawnCountdownState(input) === 'urgent';
+}

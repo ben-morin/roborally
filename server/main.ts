@@ -20,7 +20,11 @@ import { backfillAsync } from './backfill.ts';
 import { markBooted } from './boot.ts';
 import { startCron } from './cron.ts';
 import { buildHighscores } from './highscores.ts';
-import { rescheduleProgramTimersAsync, resumeStalledTurnsAsync } from './resume.ts';
+import {
+  rescheduleProgramTimersAsync,
+  rescheduleRespawnClocksAsync,
+  resumeStalledTurnsAsync,
+} from './resume.ts';
 import './accounts.ts';
 import './publications.ts';
 
@@ -49,6 +53,9 @@ Meteor.startup(async () => {
   // The programming clocks the previous process was running, back on time rather than at
   // the timer cron's first tick. See server/resume.ts.
   await rescheduleProgramTimersAsync();
+  // And the clocks on a reentering robot's choice, which only the stalled-turn sweep
+  // would find, a minute or more late.
+  await rescheduleRespawnClocksAsync();
 
   console.info('Meteor.startup: main');
   startCron();

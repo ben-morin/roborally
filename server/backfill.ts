@@ -29,11 +29,13 @@ export async function backfillAsync() {
   // key missing, and a whole document is checked against the whole schema: the first
   // `player.saveAsync()` or snapshot restore on such a player would throw a
   // `ValidationError`, which is `isClientSafe` — so nothing is logged and the turn simply
-  // stops.
+  // stops. `respawnClockAt` is newer and was required from the start; a game older than it
+  // has the key missing all the same.
   await seedNullKeys(Games, 'game', [
     'timerStartedAt',
     'respawnPlayerId',
     'respawnUserId',
+    'respawnClockAt',
     'selectOptions',
     'announceCard',
   ]);

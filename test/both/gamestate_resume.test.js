@@ -6,6 +6,11 @@
 // third, the first again in a timed game, is tried at every write of its deal, which is
 // where it starts the programming clock.
 //
+// One crash point ends somewhere else on purpose: after the last write of the turn with a
+// death. That write puts the dead robot's options on the table and starts its 30 s clock;
+// the timeout died with the server, and the sweep comes a minute later, so it gives the
+// answer the player did not.
+//
 // Recovery goes through the sweep (server/resume.ts), not GameState.resumeAsync directly,
 // so the sweep's own decisions are under the property too: a crash before the PLAY write
 // leaves a program phase where everyone has submitted, which only the sweep's PROGRAM
@@ -127,6 +132,7 @@ function expectDeathTurnEnd(state) {
     gamePhase: GameState.PHASE.RESPAWN,
     respawnPhase: GameState.RESPAWN_PHASE.CHOOSE_DIRECTION,
     respawnUserId: 'a',
+    respawnClockArmed: true,
     waitingForRespawn: [],
   });
   expect(state.games[0].selectOptions).toHaveLength(4);
@@ -142,10 +148,36 @@ function expectDeathTurnEnd(state) {
   });
 }
 
-// The last column names the reference's write index the crash points start at.
+// The options landed, and the server died before it could schedule the end of the robot's
+// clock. A minute on the clock is past, so the sweep faces the robot up on its archive and
+// the game deals the next round.
+function expectDeathTurnAnswered(state) {
+  expect(state.games[0]).toMatchObject({
+    gamePhase: GameState.PHASE.PROGRAM,
+    programRound: 2,
+    respawnPlayerId: null,
+    selectOptions: null,
+    respawnClockArmed: false,
+  });
+  expect(state.players[0]).toMatchObject({
+    lives: 2,
+    needsRespawn: false,
+    position: { x: 1, y: 1 },
+    direction: GameLogic.UP,
+  });
+}
+
+// The fourth column names the reference's write index the crash points start at. The fifth
+// is the end state of a crash after the last write, where that is not the reference's.
 const SCENARIOS = [
   ['a full turn: play, repairs, deal', seedFullTurn, expectFullTurnEnd, 'firstWrite'],
-  ['a turn with a death: play, repairs, respawn', seedDeathTurn, expectDeathTurnEnd, 'firstWrite'],
+  [
+    'a turn with a death: play, repairs, respawn',
+    seedDeathTurn,
+    expectDeathTurnEnd,
+    'firstWrite',
+    expectDeathTurnAnswered,
+  ],
   [
     'a full turn of a timed game, crashed inside the deal that starts its clock',
     seedTimedTurn,
@@ -158,13 +190,15 @@ const SCENARIOS = [
 // turn repeats its lines and the resume announces itself. FakeCollection ids are
 // `${name}_${seq}` and reset with the collections, so two identical seeds compare equal.
 // `timerStartedAt` is the wall clock at the arming claim, and a replayed deal arms later
-// than the reference did: only whether a clock is armed is compared.
+// than the reference did: only whether a clock is armed is compared. The same goes for
+// `respawnClockAt`, the clock on a dead robot's choice.
 async function finalState() {
   const games = (await Games.find().fetchAsync()).map(
     // eslint-disable-next-line no-unused-vars
-    ({ step, lastStepAt, segmentSnapshot, timerStartedAt, ...rest }) => ({
+    ({ step, lastStepAt, segmentSnapshot, timerStartedAt, respawnClockAt, ...rest }) => ({
       ...rest,
       clockArmed: timerStartedAt != null,
+      respawnClockArmed: respawnClockAt != null,
     })
   );
   const plain = (docs) => docs.map((doc) => ({ ...doc }));
@@ -246,7 +280,7 @@ afterEach(() => {
   resetFakeCollections();
 });
 
-describe.each(SCENARIOS)('%s', (_name, seed, expectEnd, crashFrom) => {
+describe.each(SCENARIOS)('%s', (_name, seed, expectEnd, crashFrom, expectAfterLastWrite) => {
   it('reaches the expected end state, and does so identically twice', async () => {
     const first = await runReference(seed);
     expectEnd(first.state);
@@ -263,6 +297,10 @@ describe.each(SCENARIOS)('%s', (_name, seed, expectEnd, crashFrom) => {
       expect(reference[crashFrom], `no ${crashFrom} in the reference run`).toBeGreaterThan(0);
       for (let index = reference[crashFrom]; index <= reference.lastWrite; index++) {
         const recovered = await crashAndRecover(seed, index, when);
+        if (expectAfterLastWrite && when === 'after' && index === reference.lastWrite) {
+          expectAfterLastWrite(recovered);
+          continue;
+        }
         expect(recovered, `crash ${when} write #${index}`).toEqual(reference.state);
       }
     }

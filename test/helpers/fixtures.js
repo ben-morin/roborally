@@ -25,6 +25,7 @@ export async function insertGame(overrides = {}) {
     cardsToPlay: [],
     timer: -1,
     timerStartedAt: null,
+    respawnClockAt: null,
     announce: false,
     started: true,
     step: 0,

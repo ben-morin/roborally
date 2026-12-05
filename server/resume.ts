@@ -4,16 +4,18 @@
 // died, or a deploy replaced it — and is handed to `GameState.resumeAsync`, which knows
 // what re-entry means for the phase the game is in.
 //
-// Only server-driven states count. PROGRAM with players still programming and RESPAWN
-// with options on the table are a human's move and are never swept, however long the
-// human takes. What can stall is a deal or a play segment, a respawn whose options were
-// never written, or a program phase where everyone has submitted and nobody drove on.
+// Only server-driven states count. PROGRAM with players still programming is a human's
+// move and is never swept, however long the human takes; so is RESPAWN with options on the
+// table, until the robot's clock is past. What can stall is a deal or a play segment, a
+// respawn whose options were never written or whose clock ran out with nobody to answer
+// for the player, or a program phase where everyone has submitted and nobody drove on.
 //
-// The other thing a dead process loses is a running programming clock; the boot puts those
-// back too (`rescheduleProgramTimersAsync`).
+// The other thing a dead process loses is a running clock, the programming one or a
+// respawn's; the boot puts those back too (`rescheduleProgramTimersAsync`,
+// `rescheduleRespawnClocksAsync`).
 import { BoardBox } from '../both/board_box.ts';
 import { scheduleAutoSubmit } from '../both/cardlogic.ts';
-import { clockSeconds } from '../both/clock.ts';
+import { clockSeconds, respawnMsLeft } from '../both/clock.ts';
 import { GameState } from '../both/gamestate.ts';
 import { Games, MAX_RESUME_ATTEMPTS, type GameDoc } from '../collections/games.ts';
 import { Players } from '../collections/players.ts';
@@ -31,17 +33,21 @@ const RESUME_CAPPED_CHAT =
   'it will be ended when everyone leaves.';
 
 // Could this game, stalled, be waiting on the server rather than on a human? Decided from
-// the game document alone, so it is pure and cheap. PROGRAM passes: whether every living
-// player has submitted takes the Players, and resumeAsync makes that call — and leaves
-// the game untouched when someone is still programming.
-export function needsDriver(game: GameDoc) {
+// the game document and the time alone, so it is pure and cheap. PROGRAM passes: whether
+// every living player has submitted takes the Players, and resumeAsync makes that call —
+// and leaves the game untouched when someone is still programming.
+export function needsDriver(game: GameDoc, now = Date.now()) {
   switch (game.gamePhase) {
     case GameState.PHASE.DEAL:
     case GameState.PHASE.PLAY:
     case GameState.PHASE.PROGRAM:
       return true;
     case GameState.PHASE.RESPAWN:
-      return game.selectOptions == null;
+      // Options on the table are the player's move for as long as the robot's clock runs.
+      return (
+        game.selectOptions == null ||
+        (game.respawnClockAt != null && respawnMsLeft(game.respawnClockAt, now) === 0)
+      );
     default:
       // IDLE never has `started: true`; ENDED has nothing to drive.
       return false;
@@ -65,10 +71,10 @@ export async function resumeStalledTurnsAsync({ now = new Date() }: { now?: Date
       // has never failed a replay is included. See MAX_RESUME_ATTEMPTS.
       resumeAttempts: { $not: { $gte: MAX_RESUME_ATTEMPTS } },
     },
-    { fields: { gamePhase: 1, selectOptions: 1, boardName: 1 } }
+    { fields: { gamePhase: 1, selectOptions: 1, respawnClockAt: 1, boardName: 1 } }
   ).fetchAsync();
   return stalled
-    .filter(needsDriver)
+    .filter((game) => needsDriver(game, now.getTime()))
     .map((game) =>
       BoardBox.hasBoard(game.boardName) ? resumeOne(game._id) : endGameOnGoneBoardAsync(game._id)
     );
@@ -93,6 +99,29 @@ export async function rescheduleProgramTimersAsync() {
     console.log(
       `Rescheduled the programming clock of game ${_id}: ${Math.ceil(left / 1000)} s left`
     );
+  }
+}
+
+// The same repair for the clock on a reentering robot's choice: its timeout back with the
+// time left, or at once when the clock ran out while the server was down. Options not yet
+// on the table need none: computing them schedules it. A second fire beside the sweep is
+// harmless, because only the claim that lands goes on.
+export async function rescheduleRespawnClocksAsync() {
+  const choosing = await Games.find(
+    {
+      started: true,
+      gamePhase: GameState.PHASE.RESPAWN,
+      selectOptions: { $ne: null },
+      respawnClockAt: { $ne: null },
+    },
+    { fields: { respawnClockAt: 1 } }
+  ).fetchAsync();
+  for (const { _id, respawnClockAt } of choosing) {
+    // The selector's `$ne: null`, which the type cannot carry.
+    if (!respawnClockAt) continue;
+    const left = respawnMsLeft(respawnClockAt);
+    GameState.scheduleRespawnTimeout(_id, respawnClockAt, left);
+    console.log(`Rescheduled the respawn clock of game ${_id}: ${Math.ceil(left / 1000)} s left`);
   }
 }
 

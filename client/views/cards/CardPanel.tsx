@@ -8,7 +8,7 @@ import type { Mongo } from 'meteor/mongo';
 import { useFind, useTracker } from 'meteor/react-meteor-data';
 import { BoardBox } from '../../../both/board_box.ts';
 import { CardLogic } from '../../../both/cardlogic.ts';
-import { clockSeconds } from '../../../both/clock.ts';
+import { RESPAWN_SECONDS, clockSeconds } from '../../../both/clock.ts';
 import { GameLogic } from '../../../both/gamelogic.ts';
 import { GameState } from '../../../both/gamestate.ts';
 import {
@@ -24,7 +24,12 @@ import type { Game } from '../../../collections/games.ts';
 import { Players } from '../../../collections/players.ts';
 import type { Player, PlayerDoc } from '../../../collections/players.ts';
 import { addUIData } from '../../lib/cardUI.ts';
-import { countdownState, pillUrgent } from '../../lib/countdown.ts';
+import {
+  countdownState,
+  pillUrgent,
+  respawnCountdownState,
+  respawnPillUrgent,
+} from '../../lib/countdown.ts';
 import type { Countdown } from '../../lib/countdown.ts';
 import { firstEmptySlot, nextEmptySlot } from '../../lib/slots.ts';
 import { modalAlert } from '../../helper/modalDialogs.ts';
@@ -131,6 +136,17 @@ function secondsLeft(game: Game, now: number) {
   return Math.min(length, Math.max(0, length - Math.floor(elapsed)));
 }
 
+/**
+ * Seconds left on the clock of the robot that is reentering, 0 when none runs. The clock
+ * is one for the square and the direction, so it shows through the moment between the two,
+ * when no options are on the table. Clamped at the top like `secondsLeft`.
+ */
+function respawnSecondsLeft(game: Game, now: number) {
+  if (game.gamePhase !== GameState.PHASE.RESPAWN || !game.respawnClockAt) return 0;
+  const elapsed = (now - new Date(game.respawnClockAt).getTime()) / 1000;
+  return Math.min(RESPAWN_SECONDS, Math.max(0, RESPAWN_SECONDS - Math.floor(elapsed)));
+}
+
 function timerPillClass(countdown: Countdown, urgent: boolean) {
   if (countdown === 'urgent') return TIMER_URGENT_ON_RED;
   if (urgent) return TIMER_URGENT;
@@ -184,7 +200,7 @@ export function CardPanel() {
   // The register slot the next hand click fills; null until the player picks one, so
   // the first empty slot decides. The template kept it in a module-level ReactiveDict.
   const [pickedSlot, setPickedSlot] = useState<number | null>(null);
-  // The clock the countdown is computed from, advanced once a second while it runs.
+  // The clock both countdowns are computed from, advanced once a second while one runs.
   const [now, setNow] = useState(0);
   // The auto-submit latch. The effect below runs on every render while the server holds
   // `timer` at 0, and each extra playCards would queue behind the first — whose result
@@ -193,8 +209,11 @@ export function CardPanel() {
   const autoSubmitted = useRef(false);
 
   const timerRunning = game?.timer === 1 && game.gamePhase === GameState.PHASE.PROGRAM;
+  const respawnClockRunning =
+    game?.gamePhase === GameState.PHASE.RESPAWN && game.respawnClockAt != null;
+  const ticking = timerRunning || respawnClockRunning;
   useEffect(() => {
-    if (!timerRunning) return;
+    if (!ticking) return;
     const tick = () => setNow(Date.now());
     // The first reading straight away — deferred a task, not taken synchronously in the
     // effect — so a page opened mid-countdown does not show 30 for its first second.
@@ -204,7 +223,7 @@ export function CardPanel() {
       clearTimeout(first);
       clearInterval(handle);
     };
-  }, [timerRunning]);
+  }, [ticking]);
 
   const isNonPlayer = !player || player.lives <= 0;
   const submitted = player?.submitted ?? false;
@@ -224,17 +243,29 @@ export function CardPanel() {
 
   if (!game) return null;
 
-  const timeLeft = secondsLeft(game, now);
+  const programTimeLeft = secondsLeft(game, now);
   const clock = {
     timed: game.timedRounds,
     roundSeconds: game.roundSeconds,
     running: timerRunning,
     owing: !isNonPlayer && !submitted,
-    timeLeft,
+    timeLeft: programTimeLeft,
   };
+  // The other clock, on the robot that is reentering. Everybody seated sees it count; only
+  // the player who has to choose sees red. The server answers at the end, not this panel.
+  const respawning = game.gamePhase === GameState.PHASE.RESPAWN;
+  const respawnClock = {
+    choosing: respawnClockRunning && userId !== null && game.respawnUserId === userId,
+    timeLeft: respawnSecondsLeft(game, now),
+  };
+  // The two never run together: each is 0 outside its own phase.
+  const timeLeft = respawning ? respawnClock.timeLeft : programTimeLeft;
   // Read by tailwind.css's `.panel:has([data-countdown])` rules, which color the panel.
-  const countdown = countdownState(clock);
-  const timerPill = timerPillClass(countdown, pillUrgent(clock));
+  const countdown = respawning ? respawnCountdownState(respawnClock) : countdownState(clock);
+  const timerPill = timerPillClass(
+    countdown,
+    respawning ? respawnPillUrgent(respawnClock) : pillUrgent(clock)
+  );
 
   const chosen = cardDoc?.chosenCards ?? [];
   const slotIndex = pickedSlot ?? firstEmptySlot(chosen);
@@ -359,7 +390,7 @@ export function CardPanel() {
                     key={`${card.slot}-${card.cardId}`}
                     card={card}
                     selected={card.slot === slotIndex}
-                    timeLeft={timeLeft}
+                    timeLeft={programTimeLeft}
                     onClick={() => onRegisterClick(card)}
                   />
                 ))}

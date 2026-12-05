@@ -714,6 +714,27 @@ describe('respawn choices', () => {
     await vi.waitFor(() => expect(modalAlert).toHaveBeenCalledWith('Game/Player not found! g'));
   });
 
+  // The server's 409: the first click's answer already moved the game on.
+  it.each([
+    ['position', GameState.RESPAWN_PHASE.CHOOSE_POSITION, [{ x: 1, y: 1 }]],
+    ['direction', GameState.RESPAWN_PHASE.CHOOSE_DIRECTION, [{ x: 1, y: 0, dir: 0 }]],
+  ])('says nothing when a second %s click comes too late', async (_, phase, options) => {
+    const call = vi
+      .spyOn(Meteor, 'callAsync')
+      .mockRejectedValue({ error: 409, reason: 'No position to choose right now.' });
+    await openBoard({ game: respawn(phase, options) });
+    renderAt(<Board />);
+
+    await userEvent.click(
+      phase === GameState.RESPAWN_PHASE.CHOOSE_POSITION ? positions()[0] : directions()[0]
+    );
+
+    await vi.waitFor(() => expect(call).toHaveBeenCalledTimes(1));
+    // The rejection settles on the next turn of the loop; give it one before looking.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(modalAlert).not.toHaveBeenCalled();
+  });
+
   it('offers nothing to the other players', async () => {
     await openBoard({
       game: respawn(GameState.RESPAWN_PHASE.CHOOSE_POSITION, [{ x: 1, y: 1 }], 'someone-else'),

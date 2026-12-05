@@ -12,6 +12,7 @@ import { cronSchedule, cronStarted, registeredCronJobs, runCronJob } from '../st
 import { insertCards, insertDeck, insertGame, insertPlayer } from '../helpers/fixtures.js';
 import { stubBoard } from '../helpers/board.js';
 import { CardLogic } from '../../both/cardlogic.ts';
+import { RESPAWN_SECONDS } from '../../both/clock.ts';
 import { GameLogic } from '../../both/gamelogic.ts';
 import { GameState } from '../../both/gamestate.ts';
 import { Cards } from '../../collections/cards.ts';
@@ -376,12 +377,14 @@ describe('startup backfill', () => {
       timerStartedAt: null,
       respawnPlayerId: null,
       respawnUserId: null,
+      respawnClockAt: null,
       selectOptions: null,
       announceCard: null,
     });
     expect(await Games.findOneAsync(midRespawn)).toMatchObject({
       respawnPlayerId: 'p1',
       selectOptions: [{ x: 1, y: 1 }],
+      respawnClockAt: null,
       announceCard: null,
     });
     expect((await Players.findOneAsync(bare)).ablativeCoat).toBeNull();
@@ -426,6 +429,30 @@ describe('startup backfill', () => {
     expect((await Games.findOneAsync(game._id)).timer).toBe(1);
     await vi.advanceTimersByTimeAsync(1);
     expect((await Games.findOneAsync(game._id)).timer).toBe(0);
+  });
+
+  // The other clock a deploy loses: the one on a reentering robot's choice.
+  it('gives a running respawn clock its timeout back at startup', async () => {
+    vi.useFakeTimers();
+    stubBoard();
+    vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue();
+    const game = await insertGame({
+      gamePhase: GameState.PHASE.RESPAWN,
+      respawnPhase: GameState.RESPAWN_PHASE.CHOOSE_DIRECTION,
+      selectOptions: [{ x: 2, y: 1, dir: GameLogic.UP }],
+      respawnClockAt: new Date(Date.now() - (RESPAWN_SECONDS - 10) * 1000),
+      // Claimed this minute, so the startup sweep leaves the game to its clock.
+      lastStepAt: new Date(),
+    });
+    const robot = await insertPlayer(game._id, { needsRespawn: true, position: { x: 2, y: 2 } });
+    await Games.updateAsync(game._id, { $set: { respawnPlayerId: robot._id } });
+
+    await runStartup();
+
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect((await Players.findOneAsync(robot._id)).needsRespawn).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect((await Players.findOneAsync(robot._id)).needsRespawn).toBe(false);
   });
 });
 
@@ -843,7 +870,11 @@ describe(RESUME, () => {
       $set: { respawnPlayerId: player._id, selectOptions: null },
     });
 
-    await sweep();
+    // Not `sweep()`: the options start the robot's clock, and running every timer would run
+    // that one out too and answer for the player.
+    const replays = await runCronJob(RESUME);
+    await vi.advanceTimersByTimeAsync(1000);
+    await Promise.all(replays);
 
     const after = await Games.findOneAsync(game._id);
     expect(after.selectOptions).toHaveLength(4); // on its start square: every direction

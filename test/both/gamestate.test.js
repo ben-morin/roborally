@@ -4,7 +4,7 @@ import { insertGame, insertPlayer, insertCards, insertDeck } from '../helpers/fi
 import { GameState, setBuildHighscores } from '../../both/gamestate.ts';
 import { GameLogic } from '../../both/gamelogic.ts';
 import { CardLogic } from '../../both/cardlogic.ts';
-import { Games } from '../../collections/games.ts';
+import { Game, Games } from '../../collections/games.ts';
 import { Players } from '../../collections/players.ts';
 import { Cards } from '../../collections/cards.ts';
 import { Chat } from '../../collections/chat.ts';
@@ -1216,6 +1216,31 @@ describe('resumeAsync', () => {
       expect((await Games.findOneAsync(game._id)).step).toBe(0);
     });
 
+    // The player's move lasts as long as the robot's clock. Options still there after it
+    // mean the timeout that should have answered died with its process.
+    it.each([
+      ['with a second left on the clock stays the player’s move', 29_000, false],
+      ['with the clock past gets the answer its lost timeout owed', 30_000, true],
+    ])('RESPAWN with options on the table %s', async (_outcome, elapsedMs, resumed) => {
+      const respawnClockAt = new Date(Date.now() - elapsedMs);
+      const game = await insertGame({
+        gamePhase: GameState.PHASE.RESPAWN,
+        respawnPlayerId: 'p1',
+        selectOptions: [{ x: 1, y: 1 }],
+        respawnClockAt,
+      });
+      const d = spyDispatchers();
+      const answer = vi.spyOn(GameState, 'autoRespawnIfTimedOutAsync').mockResolvedValue();
+
+      await drive(() => GameState.resumeAsync(game._id));
+
+      expect(d.game).not.toHaveBeenCalled();
+      expect(d.respawn).not.toHaveBeenCalled();
+      expect(answer).toHaveBeenCalledTimes(resumed ? 1 : 0);
+      if (resumed) expect(answer).toHaveBeenCalledWith(game._id, respawnClockAt);
+      expect((await Games.findOneAsync(game._id)).step).toBe(resumed ? 1 : 0);
+    });
+
     it('PROGRAM with every living player submitted is kicked into the turn', async () => {
       // `timer: 0` is what a timeout leaves when it finds nobody left to submit — the
       // shape of a last submit whose claim lost to a concurrent one.
@@ -1268,9 +1293,11 @@ describe('respawn phase: picking the next robot', () => {
   // Off-board parking spot for a dead robot on the 6x6 stub board.
   const PARKED = { x: 5, y: 6 };
 
+  // A bounded second, not every timer: the options start the robot's 30 s clock, and its
+  // end would answer for the player.
   async function pickNext(gameId) {
     const p = GameState.nextGamePhaseAsync(gameId);
-    await vi.runAllTimersAsync();
+    await vi.advanceTimersByTimeAsync(1000);
     await p;
     return Games.findOneAsync(gameId);
   }
@@ -1416,10 +1443,9 @@ describe('respawn phase: choosing a direction', () => {
     const game = await insertGame({ respawnPhase: GameState.RESPAWN_PHASE.CHOOSE_DIRECTION });
     const player = await insertPlayer(game._id, {
       start: { x: 5, y: 5 },
-      position: { x: 5, y: 5 }, // still needs `start.x !== x && start.y !== y` to differ...
+      position: { x: 5, y: 5 },
     });
-    // Move the respawn candidate off its start tile in both axes, matching the
-    // condition that switches on the restricted (line-of-sight) direction check.
+    // A diagonal square: the one case the rule was applied to before it covered them all.
     await Players.updateAsync(player._id, { $set: { position: { x: 6, y: 6 } } });
     const blocker = await insertPlayer(game._id, { position: { x: 6, y: 4 } }); // 2 tiles UP
     await Games.updateAsync(game._id, { $set: { respawnPlayerId: player._id } });
@@ -1433,5 +1459,561 @@ describe('respawn phase: choosing a direction', () => {
     expect(gameDoc.selectOptions).toHaveLength(3);
     expect(gameDoc.selectOptions.map((o) => o.dir)).not.toContain(GameLogic.UP);
     void blocker;
+  });
+
+  // Rules p.8, on any square but the archive. The robot re-enters at (5,4), straight above
+  // its archive at (5,5), on a 10 x 10 board.
+  describe('the line of sight', () => {
+    const { UP, RIGHT, DOWN, LEFT } = GameLogic;
+    const ARCHIVE = { x: 5, y: 5 };
+    const ABOVE = { x: 5, y: 4 };
+
+    async function facingsFor({ position = ABOVE, others = [], arrange = () => {} } = {}) {
+      const board = stubBoard(10, 10);
+      arrange(board);
+      const game = await insertGame({ respawnPhase: GameState.RESPAWN_PHASE.CHOOSE_DIRECTION });
+      const player = await insertPlayer(game._id, { start: ARCHIVE, position });
+      for (const at of others) await insertPlayer(game._id, { position: at });
+      await Games.updateAsync(game._id, { $set: { respawnPlayerId: player._id } });
+
+      const p = GameState.nextRespawnPhaseAsync(game._id);
+      // Bounded: the options start a 30 s clock.
+      await vi.advanceTimersByTimeAsync(1000);
+      await p;
+
+      return (await Games.findOneAsync(game._id)).selectOptions.map((option) => option.dir);
+    }
+
+    it('keeps a robot straight above its archive from facing a robot 2 squares up', async () => {
+      expect(await facingsFor({ others: [{ x: 5, y: 2 }] })).toEqual([RIGHT, DOWN, LEFT]);
+    });
+
+    it('lets a wall between them free that direction', async () => {
+      const facings = await facingsFor({
+        others: [{ x: 5, y: 2 }],
+        // On the far side of the square next to the robot, so the line stops after one step.
+        arrange: (board) => board.getTile(5, 3).addWall(UP),
+      });
+
+      expect(facings).toEqual([UP, RIGHT, DOWN, LEFT]);
+    });
+
+    it("lets a wall on the robot's own square free that direction too", async () => {
+      const facings = await facingsFor({
+        others: [{ x: 5, y: 3 }],
+        arrange: (board) => board.getTile(5, 4).addWall(UP),
+      });
+
+      expect(facings).toEqual([UP, RIGHT, DOWN, LEFT]);
+    });
+
+    it('looks 3 squares far and no farther', async () => {
+      expect(await facingsFor({ others: [{ x: 5, y: 1 }] })).toEqual([RIGHT, DOWN, LEFT]);
+      expect(await facingsFor({ others: [{ x: 5, y: 0 }] })).toEqual([UP, RIGHT, DOWN, LEFT]);
+    });
+
+    it("ends the line at the board's edge, never looking off it", async () => {
+      const log = vi.spyOn(console, 'log');
+
+      // On the left edge, off its archive: LEFT has no square at all.
+      const facings = await facingsFor({ position: { x: 0, y: 5 } });
+
+      expect(facings).toContain(LEFT);
+      expect(log.mock.calls.flat().join(' ')).not.toContain('No tile at');
+    });
+
+    it('offers all four when every line has a robot close, since the rule cannot be met', async () => {
+      const facings = await facingsFor({
+        others: [{ x: 5, y: 3 }, { x: 6, y: 4 }, ARCHIVE, { x: 4, y: 4 }],
+      });
+
+      expect(facings).toEqual([UP, RIGHT, DOWN, LEFT]);
+    });
+  });
+});
+
+// The squares come out nearest first, then clockwise from straight up. The order is more
+// than tidiness: the first square on offer is where the robot lands when its clock runs out.
+describe('respawn phase: the order of the squares on offer', () => {
+  async function offered(start, arrange = () => {}) {
+    const board = stubBoard();
+    const game = await insertGame({ respawnPhase: GameState.RESPAWN_PHASE.CHOOSE_POSITION });
+    const player = await insertPlayer(game._id, { start, position: { x: 5, y: 6 } });
+    await insertPlayer(game._id, { position: start }); // the robot that took the archive
+    await Games.updateAsync(game._id, { $set: { respawnPlayerId: player._id } });
+    await arrange(board, game._id);
+
+    const p = GameState.nextRespawnPhaseAsync(game._id);
+    await vi.advanceTimersByTimeAsync(300);
+    await p;
+
+    return (await Games.findOneAsync(game._id)).selectOptions;
+  }
+  const squares = (...pairs) => pairs.map(([x, y]) => ({ x, y }));
+
+  it('offers the eight squares around the archive up, right, down, left, then the corners', async () => {
+    expect(await offered({ x: 2, y: 2 })).toEqual(
+      squares([2, 1], [3, 2], [2, 3], [1, 2], [3, 1], [3, 3], [1, 3], [1, 1])
+    );
+  });
+
+  it('skips a taken square, a pit and a square off the board, and keeps the order of the rest', async () => {
+    // The archive is on the right edge, so right and both right corners are off the board.
+    const options = await offered({ x: 5, y: 2 }, async (board, gameId) => {
+      board.getTile(5, 3).type = 'void'; // down
+      await insertPlayer(gameId, { position: { x: 4, y: 3 } }); // down-left
+    });
+
+    expect(options).toEqual(squares([5, 1], [4, 2], [4, 1])); // up, left, up-left
+  });
+
+  it('stays on ring 1 while it has one free square', async () => {
+    const options = await offered({ x: 2, y: 2 }, (board) => {
+      for (const [x, y] of [
+        [2, 1],
+        [3, 2],
+        [2, 3],
+        [1, 2],
+        [3, 1],
+        [3, 3],
+        [1, 1],
+      ]) {
+        board.getTile(x, y).type = 'void';
+      }
+    });
+
+    expect(options).toEqual(squares([1, 3]));
+  });
+
+  it('offers ring 2 in the same order once ring 1 is full', async () => {
+    const options = await offered({ x: 2, y: 2 }, (board) => {
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -1; dy <= 1; dy++) board.getTile(2 + dx, 2 + dy).type = 'void';
+      }
+      board.getTile(4, 2).type = 'void'; // R2, so the walk has one to skip
+    });
+
+    expect(options).toEqual(
+      squares(
+        // U2, D2, L2
+        [2, 0],
+        [2, 4],
+        [0, 2],
+        // The eight between, from the one right of U2.
+        [3, 0],
+        [4, 1],
+        [4, 3],
+        [3, 4],
+        [1, 4],
+        [0, 3],
+        [0, 1],
+        [1, 0],
+        // The corners, from up-right.
+        [4, 0],
+        [4, 4],
+        [0, 4],
+        [0, 0]
+      )
+    );
+  });
+});
+
+// One clock per robot that reenters, for its square and its direction together. It starts
+// with the robot's first options and the server answers when it ends. Every wait here is a
+// bounded one: the clock is a real timeout, and running it out is what the tests are about.
+describe('the respawn clock', () => {
+  const { CHOOSE_POSITION, CHOOSE_DIRECTION } = GameState.RESPAWN_PHASE;
+  const T0 = new Date('2026-12-04T12:00:00Z');
+  const secondsAgo = (seconds) => new Date(T0.getTime() - seconds * 1000);
+  const ARCHIVE = { x: 2, y: 2 };
+  const PARKED = { x: 5, y: 6 };
+  // Straight up from the archive: the first square on offer.
+  const FIRST = { x: 2, y: 1 };
+  const facings = (...dirs) => dirs.map((dir) => ({ x: 0, y: 0, dir }));
+
+  beforeEach(() => vi.setSystemTime(T0));
+
+  // A destroyed robot whose archive another robot has taken: parked while it owes a
+  // square, standing on the first one while it owes a direction.
+  async function reentering(respawnPhase, gameFields = {}, robotFields = {}) {
+    stubBoard();
+    const game = await insertGame({
+      gamePhase: GameState.PHASE.RESPAWN,
+      respawnPhase,
+      ...gameFields,
+    });
+    const robot = await insertPlayer(game._id, {
+      needsRespawn: true,
+      lives: 2,
+      start: ARCHIVE,
+      position: respawnPhase === CHOOSE_POSITION ? PARKED : FIRST,
+      direction: GameLogic.DOWN,
+      ...robotFields,
+    });
+    await insertPlayer(game._id, { name: 'squatter', userId: 'user_2', position: ARCHIVE });
+    await Games.updateAsync(game._id, { $set: { respawnPlayerId: robot._id } });
+    return { gameId: game._id, robotId: robot._id };
+  }
+
+  const gameOf = ({ gameId }) => Games.findOneAsync(gameId);
+  const robotOf = ({ robotId }) => Players.findOneAsync(robotId);
+  const chatOf = async ({ gameId }) =>
+    (await Chat.find({ gameId }).fetchAsync()).map((line) => line.message);
+  // The robot is back in the race; what comes next is the phase machine's own business.
+  const stopAfterReentry = () => vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue();
+
+  async function prepareOptions(gameId) {
+    const p = GameState.nextRespawnPhaseAsync(gameId);
+    await vi.advanceTimersByTimeAsync(250);
+    await p;
+  }
+
+  describe('starting, keeping and clearing it', () => {
+    it.each([CHOOSE_POSITION, CHOOSE_DIRECTION])(
+      'starts in the claim that puts the %s options on the table',
+      async (respawnPhase) => {
+        const entry = await reentering(respawnPhase);
+
+        await prepareOptions(entry.gameId);
+
+        const game = await gameOf(entry);
+        expect(game.selectOptions.length).toBeGreaterThan(0);
+        // The dispatcher's 250 ms after T0, in the same write as the options.
+        expect(game.respawnClockAt).toEqual(new Date(T0.getTime() + 250));
+        expect(game.step).toBe(1);
+      }
+    );
+
+    it('keeps the clock a position choice started when the direction is offered', async () => {
+      stopAfterReentry();
+      const clockAt = secondsAgo(12);
+      const entry = await reentering(CHOOSE_DIRECTION, { respawnClockAt: clockAt });
+
+      await prepareOptions(entry.gameId);
+
+      expect((await gameOf(entry)).respawnClockAt).toEqual(clockAt);
+      // The 18 s that are left, not a fresh 30: 250 ms of them went on the dispatcher.
+      await vi.advanceTimersByTimeAsync(17_749);
+      expect((await robotOf(entry)).needsRespawn).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect((await robotOf(entry)).needsRespawn).toBe(false);
+    });
+
+    it('takes a direction offered after the clock ran out at once', async () => {
+      stopAfterReentry();
+      const entry = await reentering(CHOOSE_DIRECTION, { respawnClockAt: secondsAgo(40) });
+
+      await prepareOptions(entry.gameId);
+      await vi.advanceTimersByTimeAsync(10);
+
+      expect(await robotOf(entry)).toMatchObject({ direction: GameLogic.UP, needsRespawn: false });
+      expect((await gameOf(entry)).respawnClockAt).toBeNull();
+    });
+
+    it('starts no timeout when the options claim is lost', async () => {
+      const entry = await reentering(CHOOSE_POSITION);
+      vi.spyOn(Game.prototype, 'advanceAsync').mockResolvedValue(false);
+
+      await prepareOptions(entry.gameId);
+
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('clears the clock when the next robot is picked', async () => {
+      const entry = await reentering(CHOOSE_POSITION, { respawnClockAt: secondsAgo(5) });
+      await Games.updateAsync(entry.gameId, {
+        $set: { respawnPlayerId: null, waitingForRespawn: [entry.robotId] },
+      });
+      vi.spyOn(GameState, 'nextRespawnPhaseAsync').mockResolvedValue();
+
+      const p = GameState.nextGamePhaseAsync(entry.gameId);
+      await vi.advanceTimersByTimeAsync(250);
+      await p;
+
+      expect(await gameOf(entry)).toMatchObject({
+        respawnPlayerId: entry.robotId,
+        respawnClockAt: null,
+      });
+    });
+
+    it('clears the clock on the way to the deal', async () => {
+      const entry = await reentering(CHOOSE_DIRECTION, { respawnClockAt: secondsAgo(5) });
+      await Games.updateAsync(entry.gameId, { $set: { respawnPlayerId: null } });
+      guardRecursion('nextGamePhaseAsync');
+
+      const p = GameState.nextGamePhaseAsync(entry.gameId);
+      await vi.advanceTimersByTimeAsync(250);
+      await p;
+
+      expect(await gameOf(entry)).toMatchObject({
+        gamePhase: GameState.PHASE.DEAL,
+        respawnClockAt: null,
+      });
+    });
+  });
+
+  describe('running out', () => {
+    it('places a robot whose player chose nothing on the first square, facing up, and says so', async () => {
+      const drive = stopAfterReentry();
+      const entry = await reentering(CHOOSE_POSITION);
+      await prepareOptions(entry.gameId);
+      expect((await gameOf(entry)).selectOptions[0]).toEqual(FIRST);
+
+      // All but the last millisecond of the 30 s: still the player's move.
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect((await robotOf(entry)).position).toEqual(PARKED);
+      expect(drive).not.toHaveBeenCalled();
+
+      // The square at 30 s, then the direction as soon as it is offered.
+      await vi.advanceTimersByTimeAsync(1 + 1000);
+
+      expect(await robotOf(entry)).toMatchObject({
+        position: FIRST,
+        direction: GameLogic.UP,
+        needsRespawn: false,
+      });
+      expect(await gameOf(entry)).toMatchObject({
+        respawnPlayerId: null,
+        respawnUserId: null,
+        selectOptions: null,
+        respawnClockAt: null,
+      });
+      expect(await chatOf(entry)).toEqual([
+        'bot ran out of time and was placed at (2,1), facing up',
+      ]);
+      expect(drive).toHaveBeenCalledTimes(1);
+    });
+
+    it('faces a robot whose player chose only the square at the same 30 s', async () => {
+      stopAfterReentry();
+      const entry = await reentering(CHOOSE_POSITION);
+      await prepareOptions(entry.gameId);
+      const clockAt = (await gameOf(entry)).respawnClockAt;
+
+      // The player answers at 10 s, with the last square on offer rather than the first.
+      await vi.advanceTimersByTimeAsync(10_000);
+      const chosen = (await gameOf(entry)).selectOptions.at(-1);
+      const answer = GameState.respawnAtAsync(
+        await gameOf(entry),
+        await robotOf(entry),
+        chosen.x,
+        chosen.y
+      );
+      await vi.advanceTimersByTimeAsync(250);
+      await answer;
+      expect((await gameOf(entry)).selectOptions).toHaveLength(4);
+
+      await vi.advanceTimersByTimeAsync(19_749);
+      expect((await robotOf(entry)).needsRespawn).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
+
+      expect(new Date(Date.now() - 30_000)).toEqual(clockAt);
+      expect(await robotOf(entry)).toMatchObject({
+        position: chosen,
+        direction: GameLogic.UP,
+        needsRespawn: false,
+      });
+      expect(await chatOf(entry)).toEqual([
+        `bot ran out of time and was placed at (${chosen.x},${chosen.y}), facing up`,
+      ]);
+    });
+
+    const { UP, RIGHT, DOWN, LEFT } = GameLogic;
+    it.each([
+      ['up when it is on offer', facings(UP, RIGHT, DOWN, LEFT), UP, 'up'],
+      ['up wherever it is listed', facings(LEFT, UP), UP, 'up'],
+      ['right when up is blocked', facings(RIGHT, DOWN, LEFT), RIGHT, 'right'],
+      ['the first one clockwise, not the first one listed', facings(LEFT, DOWN), DOWN, 'down'],
+      ['left when it is all there is', facings(LEFT), LEFT, 'left'],
+      ['up when nothing is on offer', [], UP, 'up'],
+    ])('faces the robot %s', async (_rule, selectOptions, direction, word) => {
+      stopAfterReentry();
+      const clockAt = secondsAgo(30);
+      const entry = await reentering(CHOOSE_DIRECTION, { respawnClockAt: clockAt, selectOptions });
+
+      await GameState.autoRespawnIfTimedOutAsync(entry.gameId, clockAt);
+
+      expect(await robotOf(entry)).toMatchObject({ direction, needsRespawn: false });
+      expect(await chatOf(entry)).toEqual([
+        `bot ran out of time and was placed at (2,1), facing ${word}`,
+      ]);
+    });
+
+    // Each of these is a timeout that fires with nothing left for it to do.
+    it.each([
+      ['an earlier robot’s clock', {}, secondsAgo(90)],
+      ['a game that has left the respawn phase', { gamePhase: GameState.PHASE.PROGRAM }, null],
+      ['options that are not on the table', { selectOptions: null }, null],
+      ['no clock on the game at all', { respawnClockAt: null }, secondsAgo(30)],
+    ])('does nothing for %s', async (_case, gameFields, firedFor) => {
+      const drive = stopAfterReentry();
+      const clockAt = secondsAgo(30);
+      const entry = await reentering(CHOOSE_DIRECTION, {
+        respawnClockAt: clockAt,
+        selectOptions: facings(GameLogic.UP),
+        ...gameFields,
+      });
+      const before = await gameOf(entry);
+
+      await GameState.autoRespawnIfTimedOutAsync(entry.gameId, firedFor ?? clockAt);
+
+      expect(await gameOf(entry)).toEqual(before);
+      expect(await robotOf(entry)).toMatchObject({ direction: GameLogic.DOWN, needsRespawn: true });
+      expect(await chatOf(entry)).toEqual([]);
+      expect(drive).not.toHaveBeenCalled();
+    });
+
+    it('does nothing for a game that is gone', async () => {
+      await expect(
+        GameState.autoRespawnIfTimedOutAsync('gone', secondsAgo(30))
+      ).resolves.toBeUndefined();
+    });
+
+    it('does nothing once the player has answered both', async () => {
+      const drive = stopAfterReentry();
+      const entry = await reentering(CHOOSE_POSITION);
+      await prepareOptions(entry.gameId);
+      const square = (await gameOf(entry)).selectOptions[2];
+
+      const position = GameState.respawnAtAsync(
+        await gameOf(entry),
+        await robotOf(entry),
+        square.x,
+        square.y
+      );
+      await vi.advanceTimersByTimeAsync(250);
+      await position;
+      await GameState.faceAsync(await gameOf(entry), await robotOf(entry), GameLogic.LEFT);
+      const answered = await gameOf(entry);
+
+      // Both timeouts of this clock, the square's and the direction's, fire at 30 s.
+      await vi.advanceTimersByTimeAsync(40_000);
+
+      expect(await gameOf(entry)).toEqual(answered);
+      expect(await robotOf(entry)).toMatchObject({ position: square, direction: GameLogic.LEFT });
+      expect(await chatOf(entry)).toEqual([]);
+      expect(drive).toHaveBeenCalledTimes(1);
+    });
+
+    it('says so in the log and in chat when the timeout fails', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const clockAt = secondsAgo(30);
+      // No square on offer at all: nothing the timeout could place the robot on.
+      const entry = await reentering(CHOOSE_POSITION, {
+        respawnClockAt: clockAt,
+        selectOptions: [],
+      });
+
+      GameState.scheduleRespawnTimeout(entry.gameId, clockAt, 0);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(errors).toHaveBeenCalledTimes(1);
+      expect(errors.mock.calls[0][0]).toContain(entry.gameId);
+      expect(await chatOf(entry)).toEqual([
+        'The reentry timer failed — please choose to continue.',
+      ]);
+      expect((await robotOf(entry)).position).toEqual(PARKED);
+    });
+  });
+
+  // The player's method and the timeout give the same two answers, and nothing makes a
+  // robot's write and the game's claim one write. Whichever lands second must change nothing.
+  describe('racing the player', () => {
+    const OTHER = { x: 3, y: 2 };
+    const clockAt = secondsAgo(30);
+    const bothSquares = { respawnClockAt: clockAt, selectOptions: [FIRST, OTHER] };
+
+    // Let `first` run to its end right after the next read of the game, so that the caller
+    // of that read goes on with a document that is already out of date.
+    function afterTheNextGameRead(first) {
+      const read = Games.findOneAsync.bind(Games);
+      vi.spyOn(Games, 'findOneAsync').mockImplementationOnce(async (...args) => {
+        const stale = await read(...args);
+        await first();
+        return stale;
+      });
+    }
+
+    it('the player’s square landing after the timeout’s claim moves nothing and claims nothing', async () => {
+      const entry = await reentering(CHOOSE_POSITION, bothSquares);
+      const dispatch = vi.spyOn(GameState, 'nextRespawnPhaseAsync');
+      // The direction's own timeout would fire at once; what is on offer is what is read.
+      vi.spyOn(GameState, 'scheduleRespawnTimeout').mockImplementation(() => {});
+      const staleGame = await gameOf(entry);
+      const staleRobot = await robotOf(entry);
+      const announce = vi.fn();
+
+      const timeout = GameState.autoRespawnIfTimedOutAsync(entry.gameId, clockAt);
+      await vi.advanceTimersByTimeAsync(250);
+      await timeout;
+      const afterTimeout = await gameOf(entry);
+      await GameState.respawnAtAsync(staleGame, staleRobot, OTHER.x, OTHER.y, announce);
+
+      // One square: the timeout's. One claim for it, then the options claim.
+      expect((await robotOf(entry)).position).toEqual(FIRST);
+      expect(await gameOf(entry)).toEqual(afterTimeout);
+      expect(afterTimeout.step).toBe(2);
+      expect(announce).not.toHaveBeenCalled();
+      expect(dispatch).toHaveBeenCalledTimes(1);
+      // And the directions are those of the square the robot really stands on.
+      expect(afterTimeout.respawnPhase).toBe(CHOOSE_DIRECTION);
+      expect(afterTimeout.selectOptions).toContainEqual({ x: 2, y: 0, dir: GameLogic.UP });
+      expect(afterTimeout.selectOptions).toContainEqual({ x: 3, y: 1, dir: GameLogic.RIGHT });
+    });
+
+    it('the timeout’s square landing after the player’s claim moves nothing and claims nothing', async () => {
+      const entry = await reentering(CHOOSE_POSITION, bothSquares);
+      const dispatch = vi.spyOn(GameState, 'nextRespawnPhaseAsync').mockResolvedValue();
+      const game = await gameOf(entry);
+      const robot = await robotOf(entry);
+      afterTheNextGameRead(() => GameState.respawnAtAsync(game, robot, OTHER.x, OTHER.y));
+
+      await GameState.autoRespawnIfTimedOutAsync(entry.gameId, clockAt);
+
+      expect((await robotOf(entry)).position).toEqual(OTHER);
+      expect((await gameOf(entry)).step).toBe(1);
+      expect(dispatch).toHaveBeenCalledTimes(1);
+    });
+
+    it('the timeout’s direction landing after the player’s claim turns nothing and says nothing', async () => {
+      const drive = stopAfterReentry();
+      const entry = await reentering(CHOOSE_DIRECTION, {
+        respawnClockAt: clockAt,
+        selectOptions: facings(GameLogic.UP, GameLogic.LEFT),
+      });
+      const game = await gameOf(entry);
+      const robot = await robotOf(entry);
+      afterTheNextGameRead(() => GameState.faceAsync(game, robot, GameLogic.LEFT));
+
+      await GameState.autoRespawnIfTimedOutAsync(entry.gameId, clockAt);
+
+      expect(await robotOf(entry)).toMatchObject({
+        direction: GameLogic.LEFT,
+        needsRespawn: false,
+      });
+      expect((await gameOf(entry)).step).toBe(1);
+      expect(await chatOf(entry)).toEqual([]);
+      expect(drive).toHaveBeenCalledTimes(1);
+    });
+
+    // The player's write landed and their claim did not, so the timeout's claim is the one
+    // that goes on. Its line names what the robot got, not what the timeout asked for.
+    it('names the direction the robot really faces when the player’s write came first', async () => {
+      stopAfterReentry();
+      const entry = await reentering(CHOOSE_DIRECTION, {
+        respawnClockAt: clockAt,
+        selectOptions: facings(GameLogic.UP, GameLogic.LEFT),
+      });
+      await Players.updateAsync(entry.robotId, {
+        $set: { direction: GameLogic.LEFT, needsRespawn: false },
+      });
+
+      await GameState.autoRespawnIfTimedOutAsync(entry.gameId, clockAt);
+
+      expect((await robotOf(entry)).direction).toBe(GameLogic.LEFT);
+      expect(await chatOf(entry)).toEqual([
+        'bot ran out of time and was placed at (2,1), facing left',
+      ]);
+    });
   });
 });

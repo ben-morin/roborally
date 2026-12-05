@@ -7,8 +7,9 @@ import {
   scheduleAutoSubmit,
   startTimerIfLastOwingAsync,
 } from './cardlogic.ts';
-import { clockSeconds } from './clock.ts';
+import { clockSeconds, respawnMsLeft } from './clock.ts';
 import { GameLogic } from './gamelogic.ts';
+import { ringOrder } from './respawnOrder.ts';
 import { shuffle } from './shuffle.ts';
 import { Tile } from './tile.ts';
 
@@ -37,11 +38,11 @@ const RESPAWN_PHASE = {
   CHOOSE_DIRECTION: 'choose direction',
 } as const;
 
-// The four dispatchers are attached with `Object.assign` at the foot of this file, so tsc
-// sees only the literal below and none of them — the same gap `GameLogicSurface` fills in
-// gamelogic.ts. Naming them here is what every `GameState.next*Async` call in this module,
-// collections/games.ts and cardlogic.ts checks against; it cannot catch one later dropped
-// from the `Object.assign`.
+// The four dispatchers and the respawn answers are attached with `Object.assign` at the foot
+// of this file, so tsc sees only the literal below and none of them — the same gap
+// `GameLogicSurface` fills in gamelogic.ts. Naming them here is what every `GameState.*Async`
+// call in this module, collections/games.ts, cardlogic.ts and the methods checks against;
+// it cannot catch one later dropped from the `Object.assign`.
 interface GameStateSurface {
   PHASE: typeof PHASE;
   PLAY_PHASE: typeof PLAY_PHASE;
@@ -50,6 +51,10 @@ interface GameStateSurface {
   nextPlayPhaseAsync: typeof nextPlayPhaseAsync;
   nextRespawnPhaseAsync: typeof nextRespawnPhaseAsync;
   resumeAsync: typeof resumeAsync;
+  respawnAtAsync: typeof respawnAtAsync;
+  faceAsync: typeof faceAsync;
+  scheduleRespawnTimeout: typeof scheduleRespawnTimeout;
+  autoRespawnIfTimedOutAsync: typeof autoRespawnIfTimedOutAsync;
 }
 
 export const GameState = { PHASE, PLAY_PHASE, RESPAWN_PHASE } as GameStateSurface;
@@ -259,6 +264,7 @@ async function playNextRespawn(game: Game) {
     }
     // `selectOptions: null` until prepareChooseRespawn* writes this robot's options;
     // the client guards for it, and it is how a sweep knows no human is being waited on.
+    // No clock either: this robot's starts when its first options land.
     const claimed = await game.advanceAsync({
       $set: {
         respawnPhase: nextPhase,
@@ -266,6 +272,7 @@ async function playNextRespawn(game: Game) {
         waitingForRespawn: game.waitingForRespawn,
         selectOptions: null,
         respawnUserId: null,
+        respawnClockAt: null,
       },
     });
     if (!claimed) return;
@@ -277,6 +284,7 @@ async function playNextRespawn(game: Game) {
         respawnUserId: null,
         respawnPlayerId: null,
         selectOptions: null,
+        respawnClockAt: null,
       },
     });
     if (!claimed) return;
@@ -573,23 +581,20 @@ async function prepareChooseRespawnPosition(game: Game) {
   // longer dimension so the loop always terminates.
   const maxR = Math.max(board.width, board.height);
   for (let r = 1; r <= maxR && selectOptions.length === 0; ++r) {
-    for (let dx = -r; dx <= r; ++dx) {
-      for (let dy = -r; dy <= r; ++dy) {
-        // For r > 1, only consider the new ring (skip inner squares
-        // already evaluated at smaller radii).
-        if (r > 1 && Math.max(Math.abs(dx), Math.abs(dy)) < r) continue;
-        if (
-          board.onBoard(x + dx, y + dy) &&
-          !(await game.isPlayerOnTileAsync(x + dx, y + dy)) &&
-          board.getTile(x + dx, y + dy).type !== Tile.VOID
-        ) {
-          selectOptions.push({ x: x + dx, y: y + dy } as RespawnOption);
-        }
+    // The first pass has always taken in the archive itself: the nearest square of all.
+    const offsets = r === 1 ? [[0, 0], ...ringOrder(1)] : ringOrder(r);
+    // The order is the offer's: the first square is where a robot whose clock runs out lands.
+    for (const [dx, dy] of offsets) {
+      if (
+        board.onBoard(x + dx, y + dy) &&
+        !(await game.isPlayerOnTileAsync(x + dx, y + dy)) &&
+        board.getTile(x + dx, y + dy).type !== Tile.VOID
+      ) {
+        selectOptions.push({ x: x + dx, y: y + dy } as RespawnOption);
       }
     }
   }
-  // End of the server's part: the claim's result has nobody left to stop.
-  await game.advanceAsync({ $set: { selectOptions, respawnUserId: player.userId } });
+  await offerRespawnOptionsAsync(game, player, selectOptions);
 }
 
 async function prepareChooseRespawnDirection(game: Game) {
@@ -598,33 +603,179 @@ async function prepareChooseRespawnDirection(game: Game) {
   const selectOptions: RespawnOption[] = [];
   const x = player.position.x;
   const y = player.position.y;
-  let step;
-  if (player.start!.x !== x && player.start!.y !== y) {
-    for (let i = 0; i < 4; ++i) {
-      step = Board.to_step(i);
-      if (await noPlayerOnNextThreeAsync(x, y, step.x, step.y, game)) {
-        selectOptions.push({ x: x + step.x, y: y + step.y, dir: i });
-      }
-    }
-  } else {
-    for (let j = 0; j < 4; ++j) {
-      step = Board.to_step(j);
-      selectOptions.push({
-        x: x + step.x,
-        y: y + step.y,
-        dir: j,
-      });
+  const board = game.board();
+  const onArchive = player.start!.x === x && player.start!.y === y;
+  const facings: RespawnOption[] = [];
+  for (let dir = 0; dir < 4; ++dir) {
+    const step = Board.to_step(dir);
+    const facing = { x: x + step.x, y: y + step.y, dir };
+    facings.push(facing);
+    // Rules p.8: on any square but its archive, a robot cannot face another robot in its
+    // line of sight 3 spaces away or closer.
+    if (onArchive || !(await robotInSightAsync(game, board, x, y, step))) {
+      selectOptions.push(facing);
     }
   }
-  await game.advanceAsync({ $set: { selectOptions, respawnUserId: player.userId } });
+  // Nothing clear means robots close on all four lines: the rule cannot be met, so the player
+  // still gets a choice rather than nothing to click until the clock runs out.
+  await offerRespawnOptionsAsync(game, player, selectOptions.length > 0 ? selectOptions : facings);
 }
 
-async function noPlayerOnNextThreeAsync(x: number, y: number, dx: number, dy: number, game: Game) {
-  return (
-    !(await game.isPlayerOnTileAsync(x + dx, y + dy)) &&
-    !(await game.isPlayerOnTileAsync(x + 2 * dx, y + 2 * dy)) &&
-    !(await game.isPlayerOnTileAsync(x + 3 * dx, y + 3 * dy))
+// End of the server's part: the options go on the table and the robot's clock starts, or
+// goes on from where its position choice started it. The timeout gets what is left of the
+// clock, so a direction offered after it ran out is taken at once.
+async function offerRespawnOptionsAsync(
+  game: Game,
+  player: Player,
+  selectOptions: RespawnOption[]
+) {
+  const respawnClockAt = game.respawnClockAt ?? new Date();
+  const claimed = await game.advanceAsync({
+    $set: { selectOptions, respawnUserId: player.userId, respawnClockAt },
+  });
+  if (!claimed) return;
+  GameState.scheduleRespawnTimeout(game._id, respawnClockAt, respawnMsLeft(respawnClockAt));
+}
+
+// Whether a robot stands within 3 squares of (x,y) along `step`. The line ends at the board's
+// edge and at a wall, as a robot laser's does.
+async function robotInSightAsync(
+  game: Game,
+  board: Board,
+  x: number,
+  y: number,
+  step: { x: number; y: number }
+) {
+  for (let seen = 0; seen < 3; ++seen) {
+    if (!board.onBoard(x + step.x, y + step.y) || !board.canMove(x, y, step)) return false;
+    x += step.x;
+    y += step.y;
+    if (await game.isPlayerOnTileAsync(x, y)) return true;
+  }
+  return false;
+}
+
+// The two answers a robot that reenters needs, each given by its player's method or by the
+// clock's timeout. The two can race and nothing here is a transaction, so each half is safe
+// when it lands second: the player write matches nothing, and the claim stops its caller.
+// A crash between the halves leaves the options on the table for a robot already moved or
+// turned; the next answer writes nothing and claims. `announce` is for the caller whose
+// claim won, and runs before the drive so its line lands ahead of the next phase's.
+
+// The robot moves only while it is still parked. No options after the claim until the
+// directions land, which is also the state a sweep re-drives after a crash here.
+async function respawnAtAsync(
+  game: Game,
+  player: Player,
+  x: number,
+  y: number,
+  announce?: () => Promise<void>
+) {
+  await Players.updateAsync(
+    { _id: player._id, needsRespawn: true, 'position.y': game.board().height },
+    { $set: { position: { x, y } } }
   );
+  await GameLogic.closeParkingGapAsync(player);
+  const claimed = await game.advanceAsync({
+    $set: { respawnPhase: GameState.RESPAWN_PHASE.CHOOSE_DIRECTION, selectOptions: null },
+  });
+  if (!claimed) return;
+  await announce?.();
+  await GameState.nextRespawnPhaseAsync(game._id);
+}
+
+// The robot turns only while it still needs to. No robot picked after the claim is the
+// respawn queue's own "next robot" state, which a sweep also re-drives; the clock ends here.
+async function faceAsync(
+  game: Game,
+  player: Player,
+  direction: number,
+  announce?: () => Promise<void>
+) {
+  await Players.updateAsync(
+    { _id: player._id, needsRespawn: true },
+    { $set: { direction, needsRespawn: false } }
+  );
+  const claimed = await game.advanceAsync({
+    $set: {
+      respawnPlayerId: null,
+      respawnUserId: null,
+      selectOptions: null,
+      respawnClockAt: null,
+    },
+  });
+  if (!claimed) return;
+  await announce?.();
+  await GameState.nextGamePhaseAsync(game._id);
+}
+
+// The in-process end of a respawn clock, after `scheduleAutoSubmit` in cardlogic.ts.
+// `delayMs` is what is left of the clock: all of it, part of it for a direction offered
+// after a position, or for a clock the boot picks up, and 0 for one already past.
+function scheduleRespawnTimeout(gameId: string, clockAt: Date, delayMs: number) {
+  Meteor.setTimeout(
+    Meteor.bindEnvironment(() =>
+      // Fire-and-forget, so the catch is load-bearing. It cannot recover: the choice stays
+      // on the table for the player, and the stalled-turn sweep tries again a minute on.
+      GameState.autoRespawnIfTimedOutAsync(gameId, clockAt).catch(async (err) => {
+        console.error(`autoRespawnIfTimedOutAsync failed for game ${gameId}`, err);
+        // Guarded because the likeliest reason for getting here is a game that is gone.
+        try {
+          const game = await Games.findOneAsync(gameId);
+          await game?.chatAsync('The reentry timer failed — please choose to continue.');
+        } catch (announceErr) {
+          console.error(`could not announce respawn timer failure for ${gameId}`, announceErr);
+        }
+      })
+    ),
+    delayMs
+  );
+}
+
+// Indexed by direction: GameLogic.UP, RIGHT, DOWN, LEFT.
+const FACING = ['up', 'right', 'down', 'left'];
+
+// Up when it is on offer, else the first on offer going clockwise; up when nothing is.
+function defaultRespawnDirection(options: RespawnOption[]) {
+  const clockwise = [GameLogic.UP, GameLogic.RIGHT, GameLogic.DOWN, GameLogic.LEFT];
+  return clockwise.find((dir) => options.some((option) => option.dir === dir)) ?? GameLogic.UP;
+}
+
+// The end of a respawn clock: the server gives the answer still owed. `clockAt` is the
+// clock's identity, so a timeout left over from an earlier robot does nothing, and neither
+// does one whose player answered in time. Running twice for one clock is safe — the timeout
+// of the position step beside the direction step's, or beside the boot's or the sweep's —
+// for the reason above `respawnAtAsync`.
+async function autoRespawnIfTimedOutAsync(gameId: string, clockAt: Date) {
+  const game = await Games.findOneAsync(gameId);
+  if (
+    !game ||
+    game.gamePhase !== GameState.PHASE.RESPAWN ||
+    game.respawnClockAt?.getTime() !== clockAt.getTime() ||
+    game.selectOptions == null ||
+    game.respawnPlayerId == null
+  ) {
+    return;
+  }
+  // Picked by `playNextRespawn`, and nobody can leave a game while a robot reenters.
+  const player = (await Players.findOneAsync(game.respawnPlayerId))!;
+  if (game.respawnPhase === GameState.RESPAWN_PHASE.CHOOSE_POSITION) {
+    // The squares are offered nearest first, so the first is the default. The direction
+    // step that follows finds the clock past and comes back here at once.
+    const square = game.selectOptions[0];
+    if (!square) throw new Error(`No square on offer for the robot reentering game ${gameId}`);
+    await GameState.respawnAtAsync(game, player, square.x, square.y);
+    return;
+  }
+  const direction = defaultRespawnDirection(game.selectOptions);
+  await GameState.faceAsync(game, player, direction, async () => {
+    // Read back: a player's own answer can land between this timeout's write and its
+    // claim, and the line has to name where the robot really stands and faces.
+    const placed = (await Players.findOneAsync(player._id)) ?? player;
+    const { x, y } = placed.position;
+    const facing = FACING[placed.direction ?? direction];
+    await placed.chatAsync(`ran out of time and was placed at (${x},${y}), facing ${facing}`);
+  });
 }
 
 // re-entry
@@ -655,7 +806,8 @@ async function resumeAsync(gameId: string) {
 
 // What re-entry means for the phase the game is in, as a function to run once the touch
 // has been won — or null when a human is expected to act (PROGRAM with players still
-// programming, RESPAWN with options on the table) or there is nothing to drive.
+// programming, RESPAWN with options on the table and time on the clock) or there is
+// nothing to drive.
 async function resumeStepFor(game: Game) {
   switch (game.gamePhase) {
     case GameState.PHASE.PLAY:
@@ -687,12 +839,17 @@ async function resumeStepFor(game: Game) {
         await game.restoreSnapshotAsync();
         await GameState.nextGamePhaseAsync(game._id);
       };
-    case GameState.PHASE.RESPAWN:
+    case GameState.PHASE.RESPAWN: {
       // Two server-driven pieces, both safe to run again: pick the next robot, then compute
       // its options. Options already written means a human is choosing — leave it alone.
       if (game.respawnPlayerId == null) return () => GameState.nextGamePhaseAsync(game._id);
       if (game.selectOptions == null) return () => GameState.nextRespawnPhaseAsync(game._id);
-      return null;
+      // Only while the robot's clock runs, though. A choice still on the table after it has
+      // lost the timeout that should have answered, so answering is the third piece.
+      const clockAt = game.respawnClockAt;
+      if (clockAt == null || respawnMsLeft(clockAt) > 0) return null;
+      return () => GameState.autoRespawnIfTimedOutAsync(game._id, clockAt);
+    }
     case GameState.PHASE.PROGRAM: {
       // Everyone submitted and nobody drove on: the process died in the ~250 ms between
       // the last submit and the PLAY write, or the last submitter's claim lost to another
@@ -735,4 +892,8 @@ Object.assign(GameState, {
   nextPlayPhaseAsync,
   nextRespawnPhaseAsync,
   resumeAsync,
+  respawnAtAsync,
+  faceAsync,
+  scheduleRespawnTimeout,
+  autoRespawnIfTimedOutAsync,
 });

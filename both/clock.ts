@@ -14,3 +14,12 @@ export function isRoundSeconds(seconds: number) {
 export function clockSeconds(game: Pick<GameDoc, 'timedRounds' | 'roundSeconds'>) {
   return game.timedRounds ? game.roundSeconds : GameLogic.TIMER;
 }
+
+// How long the player of a robot that reenters has for its square and its direction
+// together, in every game, timed or not.
+export const RESPAWN_SECONDS = 30;
+
+// What is left of a respawn clock started at `clockAt`, in milliseconds; 0 once it is past.
+export function respawnMsLeft(clockAt: Date, now = Date.now()) {
+  return Math.max(0, RESPAWN_SECONDS * 1000 - (now - clockAt.getTime()));
+}

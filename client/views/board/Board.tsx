@@ -497,12 +497,15 @@ export function Board() {
   const deckSize = game.deckSize ?? CardLogic.deckSizeFor(playerCnt);
   const announceType = announceCard && CardLogic.cardType(announceCard.cardId, deckSize)!.name;
 
+  // A 409 is a second click that landed after the first answer moved the game on: nothing
+  // went wrong, so nothing to tell.
+  const reportRefusal = (error: Meteor.Error) => {
+    if (error.error !== 409) modalAlert(error.reason);
+  };
   const onChoosePosition = (x: number, y: number) =>
-    selectRespawnPosition({ gameId: game._id, x, y }).catch((error) => modalAlert(error.reason));
+    selectRespawnPosition({ gameId: game._id, x, y }).catch(reportRefusal);
   const onChooseDirection = (direction: number) =>
-    selectRespawnDirection({ gameId: game._id, direction }).catch((error) =>
-      modalAlert(error.reason)
-    );
+    selectRespawnDirection({ gameId: game._id, direction }).catch(reportRefusal);
 
   return (
     <>

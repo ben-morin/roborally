@@ -12,8 +12,8 @@ import { checkArgsWith, schemas } from '../schemas/methods.ts';
 import { Cards } from '../../collections/cards.ts';
 import { Chat } from '../../collections/chat.ts';
 import { Decks } from '../../collections/deck.ts';
-import { Games } from '../../collections/games.ts';
-import { Players } from '../../collections/players.ts';
+import { Games, type Game } from '../../collections/games.ts';
+import { Players, type Player } from '../../collections/players.ts';
 
 // The lobby and lifecycle surface: making a game, sitting down at one, leaving it,
 // cancelling it, choosing its board and its options, starting it, and the two halves of a
@@ -128,11 +128,12 @@ export const createGame = createMethod({
       // last claim landed. See `advanceAsync` in collections/games.ts.
       step: 0,
       lastStepAt: null,
-      // The turn writes these five as null long before it writes a value, so they are
+      // The turn writes these six as null long before it writes a value, so they are
       // required keys that may be null rather than keys that may also be missing.
       timerStartedAt: null,
       respawnPlayerId: null,
       respawnUserId: null,
+      respawnClockAt: null,
       selectOptions: null,
       announceCard: null,
     };
@@ -396,6 +397,23 @@ export const startGame = createMethod({
   },
 });
 
+// The pickers show only to the player whose robot is reentering, only while its options are
+// on the table, and only what is on offer. A call can come from the browser console as well,
+// so the server checks all three, and returns what is on offer.
+function respawnOptionsFor(game: Game, player: Player, respawnPhase: string, nothing: string) {
+  if (
+    game.gamePhase !== GameState.PHASE.RESPAWN ||
+    game.respawnPhase !== respawnPhase ||
+    game.selectOptions == null
+  ) {
+    throw new Meteor.Error(409, nothing);
+  }
+  if (game.respawnPlayerId !== player._id) {
+    throw new Meteor.Error(403, 'It is not your robot that is reentering.');
+  }
+  return game.selectOptions;
+}
+
 export const selectRespawnPosition = createMethod({
   name: 'selectRespawnPosition',
   validate: checkArgsWith(schemas.selectRespawnPosition),
@@ -404,10 +422,21 @@ export const selectRespawnPosition = createMethod({
     // Logged in, as in createGame above, so there is a user id to query on.
     const player = await Players.findOneAsync({ gameId, userId: Meteor.userId()! });
     if (!game || !player) throw new Meteor.Error(404, `Game/Player not found! ${gameId}`);
+    const options = respawnOptionsFor(
+      game,
+      player,
+      GameState.RESPAWN_PHASE.CHOOSE_POSITION,
+      'No position to choose right now.'
+    );
+    if (!options.some((option) => option.x === x && option.y === y)) {
+      throw new Meteor.Error(400, 'That square is not on offer.');
+    }
 
-    await GameLogic.respawnPlayerAtPosAsync(player, x, y);
-    await player.chatAsync('chose position', `(${x},${y})`);
-    await game.nextRespawnPhaseAsync(GameState.RESPAWN_PHASE.CHOOSE_DIRECTION);
+    // One answer per choice, and the clock's timeout gives the same one when the player
+    // does not: a second send, or a send that lost to the clock, says nothing and stops.
+    await GameState.respawnAtAsync(game, player, x, y, () =>
+      player.chatAsync('chose position', `(${x},${y})`)
+    );
   },
 });
 
@@ -419,9 +448,19 @@ export const selectRespawnDirection = createMethod({
     // Logged in, as in createGame above, so there is a user id to query on.
     const player = await Players.findOneAsync({ gameId, userId: Meteor.userId()! });
     if (!game || !player) throw new Meteor.Error(404, `Game/Player not found! ${gameId}`);
+    const options = respawnOptionsFor(
+      game,
+      player,
+      GameState.RESPAWN_PHASE.CHOOSE_DIRECTION,
+      'No direction to choose right now.'
+    );
+    if (!options.some((option) => option.dir === direction)) {
+      throw new Meteor.Error(400, 'That direction is not on offer.');
+    }
 
-    await GameLogic.respawnPlayerWithDirAsync(player, direction);
-    await player.chatAsync('reentered the race', direction);
-    await GameState.nextGamePhaseAsync(game._id);
+    // One answer per choice, as above.
+    await GameState.faceAsync(game, player, direction, () =>
+      player.chatAsync('reentered the race', direction)
+    );
   },
 });

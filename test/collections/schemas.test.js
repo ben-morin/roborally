@@ -62,6 +62,7 @@ const EXPECTED = {
       'timerStartedAt',
       'respawnPlayerId',
       'respawnUserId',
+      'respawnClockAt',
       'selectOptions',
       'announceCard',
     ],
