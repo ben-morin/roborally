@@ -18,47 +18,68 @@ const defaultBoard = () => BoardBox.getBoard('default');
 
 describe('Thumbnail', () => {
   it('names the board on the element the click handler reads', () => {
-    const { container } = render(<Thumbnail board={defaultBoard()} width={288} height={384} />);
+    const { container } = render(<Thumbnail board={defaultBoard()} />);
 
     const preview = container.querySelector('.board-thumbnail');
     expect(preview).toHaveAttribute('id', 'default');
-    expect(preview).toHaveStyle({ width: '288px', height: '384px' });
+  });
+
+  // One number sizes the box and the tiles drawn in it, so the two cannot disagree.
+  it.each([
+    [undefined, 20],
+    [32, 32],
+  ])('sizes the box and the tiles from one tile size (%s → %i px)', (tileSize, px) => {
+    const board = defaultBoard();
+
+    const { container } = render(<Thumbnail board={board} tileSize={tileSize} />);
+
+    const preview = container.querySelector<HTMLElement>('.board-thumbnail');
+    expect(preview).toHaveStyle({
+      width: `${board.width * px}px`,
+      height: `${board.height * px}px`,
+    });
+    expect(preview?.style.getPropertyValue('--tile-size')).toBe(`${px}px`);
   });
 
   it('shows the title and the two captions', () => {
     const board = defaultBoard();
 
-    render(<Thumbnail board={board} width={288} height={384} />);
+    render(<Thumbnail board={board} />);
 
     expect(screen.getByRole('heading', { name: board.title })).toBeInTheDocument();
     expect(screen.getByText(`Players: ${board.min_player} - ${board.max_player}`)).toBeVisible();
     expect(screen.getByText(`Length: ${board.length}`)).toBeVisible();
   });
 
+  it('leaves the title out for a caller that names the board itself', () => {
+    render(<Thumbnail board={defaultBoard()} showTitle={false} />);
+
+    expect(screen.queryByRole('heading')).not.toBeInTheDocument();
+    expect(screen.getByText('Length: short')).toBeVisible();
+  });
+
   it('carries the caller’s extra class, and only its own two without one', () => {
-    const { container, rerender } = render(
-      <Thumbnail board={defaultBoard()} width={10} height={10} />
-    );
+    const { container, rerender } = render(<Thumbnail board={defaultBoard()} />);
     expect(container.querySelector('.board-thumbnail')).toHaveAttribute(
       'class',
       'pointer board-thumbnail'
     );
 
-    rerender(<Thumbnail board={defaultBoard()} width={10} height={10} extraClass="selected" />);
+    rerender(<Thumbnail board={defaultBoard()} extraClass="selected" />);
     expect(container.querySelector('.board-thumbnail')).toHaveClass('selected');
   });
 
   it('draws the board’s tiles, with a start square for every seat', () => {
     const board = defaultBoard();
 
-    const { container } = render(<Thumbnail board={board} width={288} height={384} />);
+    const { container } = render(<Thumbnail board={board} />);
 
     expect(container.querySelectorAll('span.tile')).toHaveLength(board.width * board.height);
     expect(container.querySelectorAll('img[src="/start.png"]')).toHaveLength(board.max_player);
   });
 
   it('draws nothing while the game document is missing', () => {
-    const { container } = render(<Thumbnail board={undefined} width={0} height={0} />);
+    const { container } = render(<Thumbnail board={undefined} />);
 
     expect(container).toBeEmptyDOMElement();
   });

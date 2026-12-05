@@ -24,8 +24,9 @@ export function PlayerList() {
   return (
     <>
       <h3 className="mt-0 text-2xl">Players</h3>
+      <hr className="star-well mt-3 mb-7" />
       {players.length > 0 ? (
-        <ol className="mt-4 list-none space-y-2 p-0">
+        <ol className="list-none space-y-2 p-0">
           {players.map((player, index) => (
             <li
               key={player._id}
@@ -39,7 +40,7 @@ export function PlayerList() {
           ))}
         </ol>
       ) : (
-        <p className="mt-4 text-base text-muted">nobody joined yet :-(</p>
+        <p className="text-base text-muted">nobody joined yet :-(</p>
       )}
       <p className="mt-3 text-sm text-muted">{range}</p>
     </>

@@ -26,38 +26,44 @@ export class BoardBox {
         'chop_shop_challenge',
         'twister',
         'bloodbath_chess',
-        'around_the_world',
         'death_trap',
-        'pilgrimage',
+        // The course manual gives it a special rule; it is not implemented.
+        'crowd_chess',
       ],
     },
     {
       id: 'expert',
       label: 'Expert',
-      // The course manual gives the last eight of these special rules; none are implemented.
+      // The course manual gives tricksy through flag_fry special rules; none are implemented.
       boards: [
         'vault_assault',
         'whirlwind_tour',
         'moving_targets',
         'lost_bearings',
         'robot_stew',
-        'oddest_sea',
-        'against_the_grain',
         'island_king',
         'tricksy',
         'set_to_kill',
         'factory_rejects',
         'option_world',
-        'tight_collar',
         'ball_lightning',
         'flag_fry',
-        'crowd_chess',
+        'quarter_pounder',
       ],
     },
     {
-      id: 'custom',
-      label: 'Custom',
-      boards: ['custom_made', 'quarter_pounder'],
+      id: 'double',
+      label: 'Double',
+      // The boards two areas tall. The course manual gives tight_collar a special rule; it is
+      // not implemented.
+      boards: [
+        'around_the_world',
+        'pilgrimage',
+        'oddest_sea',
+        'against_the_grain',
+        'tight_collar',
+        'custom_made',
+      ],
     },
     {
       id: 'dev',

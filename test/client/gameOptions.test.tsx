@@ -52,7 +52,7 @@ async function openLobby({
 const radio = (name: string) => screen.getByRole('radio', { name });
 const radios = () => screen.queryAllByRole('radio');
 const answer = () => screen.getByText('Timed rounds').nextElementSibling;
-const hint = () => screen.queryByText(/^Every round/);
+const hint = () => screen.queryByText(/seconds to program/);
 
 describe('GameOptions for the owner', () => {
   it('offers Off and the three lengths, with the stored choice checked', async () => {
@@ -187,6 +187,8 @@ describe('GameOptions for everybody else', () => {
 
     expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
     expect(answer()).toHaveTextContent(text);
+    // A pill in the look of the owner's checked choice.
+    expect(screen.getByText(text)).toHaveClass('rounded-full', 'bg-teal', 'text-navy');
   });
 
   it('reads the answer to a logged-out reader', async () => {
@@ -207,15 +209,18 @@ describe('the hint under the choice', () => {
     renderAt(<GameOptions />);
 
     expect(hint()).toHaveTextContent(
-      'Every round, 60 seconds to program. Empty registers are filled at random.'
+      'All players, 60 seconds to program. Empty registers are filled at random.'
     );
   });
 
-  it('is not there when the option is off', async () => {
+  // The stored length is a timed game's alone; the last player's clock is 30 s regardless.
+  it('says what an untimed game does, whatever length is stored', async () => {
     await openLobby({ timedRounds: false, roundSeconds: 60 });
 
     renderAt(<GameOptions />);
 
-    expect(hint()).not.toBeInTheDocument();
+    expect(hint()).toHaveTextContent(
+      'Last player, 30 seconds to program. Empty registers are filled at random.'
+    );
   });
 });

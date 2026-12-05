@@ -1,22 +1,25 @@
 // The lobby's game options: for now one, timed rounds. The owner picks Off or a round length
-// until the game starts; everybody else reads the answer. Shown on the lobby and on board
-// select, because choosing a board sends the owner straight back to the lobby.
+// until the game starts; everybody else reads the answer. Shown on the lobby only.
 import { useId, useRef } from 'react';
 import type { KeyboardEvent } from 'react';
 import { useSubscribe, useTracker } from 'meteor/react-meteor-data';
-import { ROUND_SECONDS } from '../../../both/clock.ts';
+import { clockSeconds, ROUND_SECONDS } from '../../../both/clock.ts';
 import { setTimedRounds } from '../../../both/methods/games.ts';
 import { Games } from '../../../collections/games.ts';
 import { modalAlert } from '../../helper/modalDialogs.ts';
 import { useRouteParam } from '../useRouteParam.ts';
 
-// Four equal tracks, as wide as the column allows up to 260px: board select's right column
-// leaves 246px inside its panel at full width, and the lobby's 184 in a 768px window.
-const GROUP = 'mx-auto grid w-full max-w-[260px] grid-cols-4 gap-1 rounded-full bg-raised p-1';
+// Four equal tracks, as wide as the panel allows up to 260px. Four need 180px and the lobby's
+// panel bottoms out at 182px, so two by two is a guard against a wider radio, not a layout.
+const GROUP =
+  'mx-auto grid w-full max-w-[260px] grid-cols-2 gap-1 rounded-2xl bg-raised p-1 @min-[180px]:grid-cols-4 @min-[180px]:rounded-full';
 const RADIO =
   'h-8 cursor-pointer rounded-full border-0 px-2 text-sm font-semibold whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal';
 const RADIO_ON = 'bg-teal text-navy';
 const RADIO_OFF = 'bg-transparent text-white/70 hover:bg-raised-hover hover:text-white';
+// The answer for everybody who cannot change it, in the look of the owner's checked choice.
+const ANSWER =
+  'inline-flex h-8 items-center rounded-full bg-teal px-4 text-sm font-semibold whitespace-nowrap text-navy';
 
 // Off, then the lengths. The radios' names are contract: the browser journey clicks `60s`
 // and `Off`.
@@ -62,11 +65,12 @@ export function GameOptions() {
   return (
     <>
       <h3 className="mt-0 text-2xl">Game options</h3>
-      <dl className="mt-4">
+      <hr className="star-well mt-3 mb-7" />
+      <dl>
         <dt id={labelId} className="text-sm font-semibold text-muted">
           Timed rounds
         </dt>
-        <dd className="mt-2">
+        <dd className="@container mt-2">
           {canChange ? (
             <div role="radiogroup" aria-labelledby={labelId} className={GROUP}>
               {CHOICES.map((choice, index) => (
@@ -89,17 +93,15 @@ export function GameOptions() {
               ))}
             </div>
           ) : (
-            <span className="text-base font-semibold">
-              {seconds === null ? 'Off' : `${seconds} seconds`}
-            </span>
+            <span className={ANSWER}>{seconds === null ? 'Off' : `${seconds} seconds`}</span>
           )}
         </dd>
       </dl>
-      {seconds !== null && (
-        <p className="mt-3 mb-0 text-sm text-muted">
-          Every round, {seconds} seconds to program. Empty registers are filled at random.
-        </p>
-      )}
+      {/* Off still has a clock: the last player to program gets one. */}
+      <p className="mt-3 mb-0 text-sm text-muted">
+        {seconds === null ? 'Last player' : 'All players'}, {clockSeconds(game)} seconds to program.
+        Empty registers are filled at random.
+      </p>
     </>
   );
 }

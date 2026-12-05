@@ -85,9 +85,11 @@ export function GameActions() {
 
   return (
     <>
-      <h2 className="mt-0 mb-0">
-        <span className="block text-xs font-semibold tracking-[.08em] text-muted uppercase">
-          Game created by
+      {/* The name on top, the label under it, on screen only: in the markup the label comes
+          first, so the heading still reads "Game owner <name>". */}
+      <h2 className="mt-0 mb-0 flex flex-col-reverse">
+        <span className="mt-1 block text-xs font-semibold tracking-[.08em] text-muted uppercase">
+          Game owner
         </span>
         <UserName className="block text-2xl" userId={game.userId} name={game.author} />
       </h2>

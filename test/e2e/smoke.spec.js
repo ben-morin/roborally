@@ -99,7 +99,7 @@ test('a new player signs up, creates a game and plays a register', async ({ page
     await expect(page).toHaveURL(/\/games\/[^/]+$/);
     gameId = page.url().split('/').pop();
 
-    await expect(page.locator('h2', { hasText: 'Game created by' })).toContainText(displayName);
+    await expect(page.locator('h2', { hasText: 'Game owner' })).toContainText(displayName);
     await expect(page.locator('ol li', { hasText: displayName })).toBeVisible();
     await expect(page.locator('.messages .system', { hasText: 'joined the game' })).toContainText(
       displayName
@@ -143,7 +143,7 @@ test('a new player signs up, creates a game and plays a register', async ({ page
       'aria-checked',
       'true'
     );
-    await expect(page.getByText('Every round, 60 seconds to program.')).toBeVisible();
+    await expect(page.getByText('All players, 60 seconds to program.')).toBeVisible();
     await expect(
       page.locator('.messages .system', { hasText: 'chose 60-second rounds' })
     ).toBeVisible();

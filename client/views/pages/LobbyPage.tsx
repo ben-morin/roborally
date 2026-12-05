@@ -1,5 +1,6 @@
-// `/games/:_id`: the lobby — its chat on the left; the actions, the seats, the game options
-// and the chosen board on the right. Once the game starts, the page is the board's: a replacing redirect,
+// `/games/:_id`: the lobby — the chosen board on the left, where the board page will draw it
+// once the game starts, and the game options under it; the actions, the seats and the chat on
+// the right, the chat last, where every page keeps it. Once the game starts, the page is the board's: a replacing redirect,
 // so the back button does not bounce the player forward again. The route used to do this
 // in its action; the `gamePageActions` autorun did it a second time, and that copy is gone.
 import { Navigate } from 'react-router';
@@ -23,9 +24,15 @@ export function LobbyPage() {
 
   return (
     <div className="cols">
-      <Panel>
-        <ChatPanel />
-      </Panel>
+      <div className="stack">
+        <Panel>
+          <SelectedBoard />
+        </Panel>
+        {/* As wide as the right column's panels: `.cols` splits 2fr / 1fr, so that is half. */}
+        <Panel className="w-1/2 self-center">
+          <GameOptions />
+        </Panel>
+      </div>
       <div className="stack right-panel">
         <Panel>
           <GameActions />
@@ -34,10 +41,7 @@ export function LobbyPage() {
           <PlayerList />
         </Panel>
         <Panel>
-          <GameOptions />
-        </Panel>
-        <Panel>
-          <SelectedBoard />
+          <ChatPanel />
         </Panel>
       </div>
     </div>

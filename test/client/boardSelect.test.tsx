@@ -22,7 +22,7 @@ import { navigations_, renderAt, resetRouter, setRoute } from '../helpers/router
 const TABS = BoardBox.visibleGroups();
 const count = (id: string) => TABS.find((group) => group.id === id)!.boards.length;
 const EXPERT_CNT = count('expert');
-const CUSTOM_CNT = count('custom');
+const DOUBLE_CNT = count('double');
 
 beforeEach(async () => {
   resetFakeCollections();
@@ -115,17 +115,23 @@ describe('BoardSelect', () => {
     const current = screen.getAllByRole('button', { current: true });
     expect(current).toHaveLength(1);
     expect(within(current[0]).getByText(BoardBox.getBoard('checkmate').title)).toBeVisible();
+    // The titles are muted, the marked one teal.
+    expect(current[0]).toHaveClass('[&_h4]:text-teal');
+    expect(current[0]).not.toHaveClass('[&_h4]:text-muted');
+    for (const choice of choices().filter((el) => el !== current[0])) {
+      expect(choice).toHaveClass('[&_h4]:text-muted');
+    }
   });
 
   it('switches category on a tab click', async () => {
     await openSelect('default');
     renderAt(<BoardSelect />);
 
-    await userEvent.click(tab('Custom'));
+    await userEvent.click(tab('Double'));
 
-    expect(tab('Custom')).toHaveAttribute('aria-selected', 'true');
+    expect(tab('Double')).toHaveAttribute('aria-selected', 'true');
     expect(tab('Beginner')).toHaveAttribute('aria-selected', 'false');
-    expect(choices()).toHaveLength(CUSTOM_CNT);
+    expect(choices()).toHaveLength(DOUBLE_CNT);
   });
 
   it('moves between tabs with the arrow keys, wrapping at both ends', async () => {
@@ -152,7 +158,7 @@ describe('BoardSelect', () => {
 
     expect(tab('Beginner')).toHaveAttribute('tabindex', '0');
     expect(tab('Expert')).toHaveAttribute('tabindex', '-1');
-    expect(tab('Custom')).toHaveAttribute('tabindex', '-1');
+    expect(tab('Double')).toHaveAttribute('tabindex', '-1');
   });
 
   it('sends the clicked board to the server and returns to the game page', async () => {

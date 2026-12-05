@@ -7,7 +7,7 @@ import { useSubscribe, useTracker } from 'meteor/react-meteor-data';
 import { BoardBox, type BoardGroup } from '../../../both/board_box.ts';
 import { selectBoard } from '../../../both/methods/games.ts';
 import { Games } from '../../../collections/games.ts';
-import { PREVIEW_TILE_SIZE, Thumbnail } from '../board/Thumbnail.tsx';
+import { Thumbnail } from '../board/Thumbnail.tsx';
 import { modalAlert } from '../../helper/modalDialogs.ts';
 import { paths } from '../routes.ts';
 import { useRouteParam } from '../useRouteParam.ts';
@@ -20,15 +20,17 @@ const TAB =
   'h-9 cursor-pointer rounded-full border-0 px-[18px] text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal';
 const TAB_ACTIVE = 'bg-teal text-navy';
 const TAB_IDLE = 'bg-transparent text-white/70 hover:bg-raised-hover hover:text-white';
-// Three 268px choices with this gap need 828px; the page's `cols-wide` column gives the panel
-// 832 inside. The track count still comes off the width, so a narrower window drops to two.
+// Four 268px choices with this gap need 1108px; the page's one panel gives 1152 inside. The
+// track count comes off the width, so a narrower window drops to three, then two.
 // `justify-items-center` sizes each choice to its own thumbnail rather than to the track.
+// The titles in the lobby's board-title look, half a line above the board; their color is
+// the choice's, below.
 const GRID =
-  'grid grid-cols-[repeat(auto-fill,minmax(268px,1fr))] justify-items-center gap-x-3 gap-y-5 [&_h4]:text-base [&_h4]:font-semibold [&_span]:text-[13px] [&_span]:text-muted';
+  'grid grid-cols-[repeat(auto-fill,minmax(268px,1fr))] justify-items-center gap-x-3 gap-y-5 [&_h4]:mb-2 [&_h4]:font-display [&_h4]:text-xs [&_h4]:font-semibold [&_h4]:tracking-[.08em] [&_h4]:uppercase [&_span]:text-[13px] [&_span]:text-muted';
 const CHOICE =
   'boardchoice cursor-pointer rounded-panel border-[2px] p-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal';
 const CHOICE_SELECTED = 'border-teal [&_h4]:text-teal';
-const CHOICE_IDLE = 'border-transparent hover:bg-raised';
+const CHOICE_IDLE = 'border-transparent hover:bg-raised [&_h4]:text-muted';
 
 // Which tab holds the game's board. A board whose group is not shown — a game on a dev
 // board — opens the first tab rather than one that is not there.
@@ -119,12 +121,7 @@ export function BoardSelect() {
               onChoose(board.name);
             }}
           >
-            <Thumbnail
-              board={board}
-              width={board.width * PREVIEW_TILE_SIZE}
-              height={board.height * PREVIEW_TILE_SIZE}
-              extraClass="mx-auto overflow-hidden rounded-sm"
-            />
+            <Thumbnail board={board} extraClass="mx-auto overflow-hidden rounded-sm" />
           </div>
         ))}
       </div>

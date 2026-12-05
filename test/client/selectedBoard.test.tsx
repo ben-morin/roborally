@@ -37,15 +37,15 @@ describe('SelectedBoard', () => {
 
     const preview = container.querySelector('.selected-board .board-thumbnail');
     expect(preview).toHaveAttribute('id', 'gone_board');
-    expect(preview).toHaveStyle({ width: '240px', height: '320px' });
-    expect(screen.getByRole('heading', { level: 4 })).toHaveTextContent('Board not available');
+    expect(preview).toHaveStyle({ width: '384px', height: '512px' });
+    expect(screen.getByText('Board not available')).toBeVisible();
     expect(container.querySelector('.selected-board .players')).toHaveTextContent(
       'Not in the catalog'
     );
     expect(container.querySelector('.selected-board .length')).toBeNull();
   });
 
-  it('draws the game’s board at preview size', async () => {
+  it('draws the game’s board larger than board select does, at 32px a tile', async () => {
     const game = await openLobby();
     const board = game.board();
 
@@ -54,9 +54,31 @@ describe('SelectedBoard', () => {
     const preview = container.querySelector('.selected-board .board-thumbnail');
     expect(preview).toHaveAttribute('id', board.name);
     expect(preview).toHaveStyle({
-      width: `${board.width * 20}px`,
-      height: `${board.height * 20}px`,
+      width: `${board.width * 32}px`,
+      height: `${board.height * 32}px`,
     });
+  });
+
+  it('shrinks a tall board to keep the preview within 640px', async () => {
+    // 28 rows: 640 / 28 is 22px a tile, 616px tall.
+    await openLobby({ boardName: 'around_the_world' });
+
+    const { container } = renderAt(<SelectedBoard />);
+
+    const preview = container.querySelector<HTMLElement>('.selected-board .board-thumbnail');
+    expect(preview).toHaveStyle({ width: '264px', height: '616px' });
+    expect(preview?.style.getPropertyValue('--tile-size')).toBe('22px');
+  });
+
+  it('names the board under the panel heading, above the rule, not in the preview', async () => {
+    const game = await openLobby();
+
+    const { container } = renderAt(<SelectedBoard />);
+
+    const title = screen.getByText(game.board().title);
+    expect(title.previousElementSibling).toHaveTextContent('Board');
+    expect(title.nextElementSibling).toHaveClass('star-well');
+    expect(container.querySelector('.selected-board h4')).toBeNull();
   });
 
   it('lets only the owner change the board', async () => {

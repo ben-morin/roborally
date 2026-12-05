@@ -60,21 +60,24 @@ describe('the pages', () => {
   });
 
   describe('/games/:id', () => {
-    it('is the lobby: chat on the left; actions, players, options and the board on the right', async () => {
+    it('is the lobby: the board and the options on the left; actions, players and chat on the right', async () => {
       const game = (await insertGame({ started: false, userId: 'them', author: 'them' }))!;
       await insertPlayer(game._id, { userId: 'them', name: 'them' });
 
       open(`/games/${game._id}`);
 
-      expect(screen.getByRole('heading', { name: 'Chat' })).toBeVisible();
-      for (const name of ['Players', 'Game options', 'Board']) {
+      for (const name of ['Board', 'Game options']) {
+        expect(rightPanel()).not.toContainElement(screen.getByRole('heading', { name }));
+      }
+      // The options under the board.
+      const order = headings();
+      expect(order.indexOf('Game options')).toBeGreaterThan(order.indexOf('Board'));
+      expect(rightPanel()).toContainElement(screen.getByRole('heading', { level: 2 }));
+      for (const name of ['Players', 'Chat']) {
         expect(rightPanel()).toContainElement(screen.getByRole('heading', { name }));
       }
-      expect(rightPanel()).toContainElement(screen.getByRole('heading', { level: 2 }));
-      // Between the players and the board.
-      const order = headings();
-      expect(order.indexOf('Game options')).toBeGreaterThan(order.indexOf('Players'));
-      expect(order.indexOf('Board')).toBeGreaterThan(order.indexOf('Game options'));
+      // The chat last, where every page keeps it.
+      expect(order.indexOf('Chat')).toBeGreaterThan(order.indexOf('Players'));
       expect(panels()).toHaveLength(5);
     });
 
@@ -90,17 +93,18 @@ describe('the pages', () => {
   });
 
   describe('/select/:id', () => {
-    it('is board select on the left with the lobby actions and players on the right', async () => {
+    it('is board select alone, with no right column', async () => {
       const game = (await insertGame({ started: false }))!;
 
       open(`/select/${game._id}`);
 
       expect(screen.getByRole('heading', { name: 'Select board' })).toBeVisible();
       expect(screen.getByRole('tablist')).toBeVisible();
+      expect(document.querySelector('.right-panel')).toBeNull();
       for (const name of ['Players', 'Game options']) {
-        expect(rightPanel()).toContainElement(screen.getByRole('heading', { name }));
+        expect(screen.queryByRole('heading', { name })).toBeNull();
       }
-      expect(panels()).toHaveLength(4);
+      expect(panels()).toHaveLength(1);
     });
 
     it('holds the page on Loading while the subscriptions are in flight', async () => {

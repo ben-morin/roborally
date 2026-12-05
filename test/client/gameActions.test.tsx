@@ -51,14 +51,19 @@ async function openLobby({ ownerId = 'me', seated = false, started = false, max_
 }
 
 describe('GameActions', () => {
-  it('names the author under an eyebrow, in one heading', async () => {
+  it('names the owner over an eyebrow, in one heading', async () => {
     await openLobby({ ownerId: 'them' });
 
     renderAt(<GameActions />);
 
     // The browser journey matches an h2 carrying both halves.
-    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Game created by');
-    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('them');
+    const heading = screen.getByRole('heading', { level: 2 });
+    expect(heading).toHaveTextContent('Game owner');
+    expect(heading).toHaveTextContent('them');
+    // The eyebrow comes first in the markup, so the heading reads in that order, and the
+    // reversed column draws it under the name.
+    expect(heading.firstElementChild).toHaveTextContent('Game owner');
+    expect(heading).toHaveClass('flex-col-reverse');
   });
 
   it('offers a seat to a stranger and not to somebody already seated', async () => {

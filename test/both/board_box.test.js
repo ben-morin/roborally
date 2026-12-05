@@ -58,9 +58,15 @@ describe('BoardBox groups', () => {
     expect(new Set(names).size).toBe(names.length);
   });
 
+  it('put every board taller than one area on the Double tab, and nothing else', () => {
+    const tall = Object.keys(BoardBox.boards).filter((name) => BoardBox.getBoard(name).height > 16);
+    const double = BoardBox.GROUPS.find((group) => group.id === 'double')?.boards ?? [];
+    expect([...double].sort()).toEqual(tall.sort());
+  });
+
   it('show the dev group in development, no hidden board and no empty group', () => {
     const visible = BoardBox.visibleGroups();
-    expect(visible.map((group) => group.id)).toEqual(['beginner', 'expert', 'custom', 'dev']);
+    expect(visible.map((group) => group.id)).toEqual(['beginner', 'expert', 'double', 'dev']);
     for (const group of visible) {
       expect(group.boards.length, group.id).toBeGreaterThan(0);
       for (const name of group.boards) {
@@ -77,7 +83,7 @@ describe('BoardBox groups', () => {
     Meteor.isDevelopment = false;
     try {
       const visible = BoardBox.visibleGroups();
-      expect(visible.map((group) => group.id)).toEqual(['beginner', 'expert', 'custom']);
+      expect(visible.map((group) => group.id)).toEqual(['beginner', 'expert', 'double']);
     } finally {
       Meteor.isDevelopment = true;
     }

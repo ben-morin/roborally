@@ -39,7 +39,8 @@
   }
 
   /* The board geometry, one rule set for both sizes: `#board` sets `--tile-size` from its
-     measured width (Board.tsx), the preview thumbnail from the constant below. Nesting
+     measured width (Board.tsx), the preview thumbnail from its caller's tile size
+     (Thumbnail.tsx), both inline. Nesting
      compiles to `:is(#board, .board-thumbnail) …`, so these carry id specificity on the
      thumbnail too; nothing in this layer competes with them, and utilities win regardless.
 
@@ -200,12 +201,6 @@
       background: rgba(44, 62, 80, 0.8);
       text-align: center;
     }
-  }
-
-  /* Preview size. Thumbnail.tsx's PREVIEW_TILE_SIZE is the same number, in pixels: it sizes
-     the box these tiles flow into. */
-  .board-thumbnail {
-    --tile-size: 20px;
   }
 
   .selected-board .board-thumbnail {

@@ -3,18 +3,31 @@
 import type { MouseEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { useSubscribe, useTracker } from 'meteor/react-meteor-data';
+import type { Board } from '../../../both/board.ts';
 import { BoardBox } from '../../../both/board_box.ts';
 import { Games } from '../../../collections/games.ts';
-import { PREVIEW_TILE_SIZE, Thumbnail } from '../board/Thumbnail.tsx';
+import { Thumbnail } from '../board/Thumbnail.tsx';
 import { paths } from '../routes.ts';
 import { useRouteParam } from '../useRouteParam.ts';
 
-// The thumbnail's own title and captions, per the design: 18px 600 and a 13px muted meta
-// row. They belong to Thumbnail, which board select styles differently, so each call site
-// says what it wants.
-const PREVIEW = '[&_h4]:text-lg [&_h4]:font-semibold [&_span]:text-[13px] [&_span]:text-muted';
+// The thumbnail's captions, a 13px muted meta row. They belong to Thumbnail, which board
+// select styles differently, so each call site says what it wants.
+const PREVIEW = '[&_span]:text-[13px] [&_span]:text-muted';
+// The board's name under the panel heading, in the look of the owner's eyebrow beside it.
+// That one is inside its h2 and takes the heading font from there; this one has to ask.
+const BOARD_TITLE =
+  'mt-1 mb-0 font-display text-xs font-semibold tracking-[.08em] text-muted uppercase';
 const CHANGE_BOARD =
   'inline-flex h-10 items-center justify-center rounded-control border border-white/22 px-4 text-sm font-semibold text-white no-underline hover:border-white/40 hover:bg-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal';
+
+// Larger than board select's, because the lobby's left column has the room: 384px across a
+// 12-wide board. A tall board shrinks, so the panel stays near the height of the column beside it.
+const LOBBY_TILE_SIZE = 32;
+const LOBBY_MAX_HEIGHT = 640;
+
+function lobbyTileSize(board: Board) {
+  return Math.min(LOBBY_TILE_SIZE, Math.floor(LOBBY_MAX_HEIGHT / board.height));
+}
 
 export function SelectedBoard() {
   const gameId = useRouteParam('_id');
@@ -33,14 +46,13 @@ export function SelectedBoard() {
 
   return (
     <>
-      <h3 className="mt-0 text-2xl">Board</h3>
-      {/* clear: both, because the panel above it ends in floated captions of its own. */}
-      <div className={`selected-board ${PREVIEW}`} style={{ clear: 'both' }}>
-        <Thumbnail
-          board={board}
-          width={(board?.width ?? 0) * PREVIEW_TILE_SIZE}
-          height={(board?.height ?? 0) * PREVIEW_TILE_SIZE}
-        />
+      <h3 className="mt-0 mb-0 text-2xl">Board</h3>
+      {board && <p className={BOARD_TITLE}>{board.title}</p>}
+      <hr className="star-well mt-3 mb-7" />
+      {/* clear: both, because the panel above it ends in floated captions of its own. As
+          wide as the board, so its two floated captions sit under the board's corners. */}
+      <div className={`selected-board mx-auto w-fit ${PREVIEW}`} style={{ clear: 'both' }}>
+        {board && <Thumbnail board={board} tileSize={lobbyTileSize(board)} showTitle={false} />}
       </div>
       {game && game.userId === userId && (
         // The captions inside .selected-board float, so this row has to clear them; the
