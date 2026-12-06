@@ -47,7 +47,8 @@ describe('Thumbnail', () => {
     render(<Thumbnail board={board} />);
 
     expect(screen.getByRole('heading', { name: board.title })).toBeInTheDocument();
-    expect(screen.getByText(`Players: ${board.min_player} - ${board.max_player}`)).toBeVisible();
+    expect(screen.getByText(`Flags: ${board.checkpoints.length}`)).toBeVisible();
+    expect(screen.queryByText(/Players:/)).not.toBeInTheDocument();
     expect(screen.getByText(`Length: ${board.length}`)).toBeVisible();
   });
 

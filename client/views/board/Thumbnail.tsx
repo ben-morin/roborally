@@ -45,12 +45,10 @@ export function Thumbnail({
         <Tiles rows={board.tiles} showStart={board.max_player} />
       </div>
       {board.missing ? (
-        <span className="players">Not in the catalog</span>
+        <span className="checkpoints">Not in the catalog</span>
       ) : (
         <>
-          <span className="players">
-            Players: {board.min_player} - {board.max_player}
-          </span>
+          <span className="checkpoints">Flags: {board.checkpoints.length}</span>
           <span className="length">Length: {board.length}</span>
         </>
       )}

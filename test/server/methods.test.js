@@ -693,7 +693,7 @@ describe('selectBoard', () => {
 
   it('refuses a board that seats fewer players than are already sitting down', async () => {
     const owner = await loginAs();
-    // `bloodbath_chess` seats 4; nine players are already in.
+    // `bloodbath_chess` seats 8; nine players are already in.
     const gameId = await Games.insertAsync({ boardName: 'default', userId: owner._id });
     for (let i = 0; i < 9; i++) {
       await Players.insertAsync({
@@ -706,7 +706,7 @@ describe('selectBoard', () => {
 
     await expect(
       call('selectBoard', { boardName: 'bloodbath_chess', gameId: gameId })
-    ).rejects.toMatchObject({ error: 403, reason: '9 players are seated; that board seats 4.' });
+    ).rejects.toMatchObject({ error: 403, reason: '9 players are seated; that board seats 8.' });
     expect((await Games.findOneAsync(gameId)).boardName).toBe('default');
   });
 

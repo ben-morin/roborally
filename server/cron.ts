@@ -188,7 +188,9 @@ SyncedCron.add({
 
       if (playersOnline === 0) {
         await endGame(game._id, null);
-      } else if (playersOnline === 1 && game.min_player > 1) {
+      } else if (playersOnline === 1 && numPlayers > 1) {
+        // By seats, not by the board's minimum: every board starts with one player, and a
+        // solo game has nobody to lose to.
         // Only rebuild when the game really ended: a lost claim wrote no winner.
         if (await endGame(game._id, lastManStanding)) await buildHighscores();
       }

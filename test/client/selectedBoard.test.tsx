@@ -39,7 +39,7 @@ describe('SelectedBoard', () => {
     expect(preview).toHaveAttribute('id', 'gone_board');
     expect(preview).toHaveStyle({ width: '384px', height: '512px' });
     expect(screen.getByText('Board not available')).toBeVisible();
-    expect(container.querySelector('.selected-board .players')).toHaveTextContent(
+    expect(container.querySelector('.selected-board .checkpoints')).toHaveTextContent(
       'Not in the catalog'
     );
     expect(container.querySelector('.selected-board .length')).toBeNull();

@@ -1104,9 +1104,22 @@ describe(ABANDONED, () => {
     expect(await Highscores.findOneAsync({ type: 'mostWon' })).toMatchObject({ name: 'ann' });
   });
 
-  it('lets a solo game continue when the board seats one player', async () => {
-    await user('a', { online: true });
+  // The rule reads the seats, not the board's minimum: every board starts with one player.
+  it('awards that win on a board that starts with one player too', async () => {
+    await user('a', { online: true, name: 'ann' });
+    await user('b', { online: false, name: 'bob' });
     const gameId = await Games.insertAsync({ started: true, min_player: 1 });
+    await Players.insertAsync({ gameId, userId: 'a', name: 'ann' });
+    await Players.insertAsync({ gameId, userId: 'b', name: 'bob' });
+
+    await runWithRecheck(ABANDONED);
+
+    expect(await Games.findOneAsync(gameId)).toMatchObject({ winner: 'ann', winnerUserId: 'a' });
+  });
+
+  it.each([1, 2])('lets a solo game continue (board minimum %i)', async (min_player) => {
+    await user('a', { online: true });
+    const gameId = await Games.insertAsync({ started: true, min_player });
     await Players.insertAsync({ gameId, userId: 'a', name: 'ann' });
 
     await runWithRecheck(ABANDONED);
@@ -1126,19 +1139,23 @@ describe(ABANDONED, () => {
 
   // Characterization: the announcement says the player left, but the job only posts the
   // chat line — the Players document stays. They are counted as offline again on every
-  // subsequent run, so the message repeats once a minute until the game ends.
+  // subsequent run, so the message repeats once a minute until the game ends. Two players
+  // stay online here, so this run does not end it.
   it('announces a disconnected player without removing them', async () => {
     await user('a', { online: true });
     await user('b', { online: false });
+    await user('c', { online: true });
     const gameId = await Games.insertAsync({ started: true, min_player: 1 });
     await Players.insertAsync({ gameId, userId: 'b', name: 'bob' });
     await Players.insertAsync({ gameId, userId: 'a', name: 'ann' });
+    await Players.insertAsync({ gameId, userId: 'c', name: 'cat' });
 
     await runWithRecheck(ABANDONED);
 
     const chat = await Chat.find({ gameId }).fetchAsync();
     expect(chat.map((c) => c.message)).toEqual(['bob disconnected and left the game']);
-    expect(await Players.find({ gameId }).countAsync()).toBe(2);
+    expect(await Players.find({ gameId }).countAsync()).toBe(3);
+    expect((await Games.findOneAsync(gameId)).winner).toBeUndefined();
   });
 
   it('marks users inactive for more than thirty minutes as offline', async () => {

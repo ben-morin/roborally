@@ -120,7 +120,7 @@ export class BoardBox {
       return board;
     },
     option_world() {
-      const board = new Board('option_world', 2, 8);
+      const board = new Board('option_world', 1, 8);
       board.length = 'medium';
       board.addRallyArea('vault');
       board.addStartArea('roller');
@@ -131,7 +131,7 @@ export class BoardBox {
       return board;
     },
     moving_targets() {
-      const board = new Board('moving_targets', 2, 8);
+      const board = new Board('moving_targets', 1, 8);
       board.hidden = true;
       board.length = 'medium';
       board.addRallyArea('maelstrom');
@@ -143,7 +143,7 @@ export class BoardBox {
       return board;
     },
     checkmate() {
-      const board = new Board('checkmate', 5, 8);
+      const board = new Board('checkmate', 1, 8);
       board.length = 'short';
       board.addRallyArea('chess');
       board.addStartArea('simple');
@@ -152,7 +152,7 @@ export class BoardBox {
       return board;
     },
     bloodbath_chess() {
-      const board = new Board('bloodbath_chess', 2, 4);
+      const board = new Board('bloodbath_chess', 1, 8);
       board.length = 'medium';
       board.addRallyArea('chess');
       board.addStartArea('simple');
@@ -163,7 +163,7 @@ export class BoardBox {
       return board;
     },
     whirlwind_tour() {
-      const board = new Board('whirlwind_tour', 5, 8);
+      const board = new Board('whirlwind_tour', 1, 8);
       board.length = 'medium';
       board.addRallyArea('maelstrom');
       board.addStartArea('simple');
@@ -173,7 +173,7 @@ export class BoardBox {
       return board;
     },
     oddest_sea() {
-      const board = new Board('oddest_sea', 5, 8, 12, 28);
+      const board = new Board('oddest_sea', 1, 8, 12, 28);
       board.length = 'long';
       board.addRallyArea('vault', 0, 0, 180);
       board.addRallyArea('maelstrom', 0, 12);
@@ -185,7 +185,7 @@ export class BoardBox {
       return board;
     },
     dizzy_dash() {
-      const board = new Board('dizzy_dash', 2, 8);
+      const board = new Board('dizzy_dash', 1, 8);
       board.length = 'short';
       board.addRallyArea('spin_zone');
       board.addStartArea('roller');
@@ -195,7 +195,7 @@ export class BoardBox {
       return board;
     },
     twister() {
-      const board = new Board('twister', 5, 8);
+      const board = new Board('twister', 1, 8);
       board.length = 'medium';
       board.addRallyArea('spin_zone');
       board.addStartArea('roller');
@@ -206,7 +206,7 @@ export class BoardBox {
       return board;
     },
     island_hop() {
-      const board = new Board('island_hop', 2, 8);
+      const board = new Board('island_hop', 1, 8);
       board.length = 'medium';
       board.addRallyArea('island');
       board.addStartArea('simple');
@@ -216,7 +216,7 @@ export class BoardBox {
       return board;
     },
     death_trap() {
-      const board = new Board('death_trap', 2, 4);
+      const board = new Board('death_trap', 1, 8);
       board.length = 'short';
       board.addRallyArea('island');
       board.addStartArea('simple');
@@ -226,7 +226,7 @@ export class BoardBox {
       return board;
     },
     around_the_world() {
-      const board = new Board('around_the_world', 5, 8, 12, 28);
+      const board = new Board('around_the_world', 1, 8, 12, 28);
       board.length = 'long';
       board.addRallyArea('island', 0, 0, 180);
       board.addRallyArea('spin_zone', 0, 12, 90);
@@ -237,7 +237,7 @@ export class BoardBox {
       return board;
     },
     island_king() {
-      const board = new Board('island_king', 5, 8);
+      const board = new Board('island_king', 1, 8);
       board.length = 'short';
       board.addRallyArea('island', 0, 0, 180);
       board.addStartArea('simple');
@@ -247,7 +247,7 @@ export class BoardBox {
       return board;
     },
     risky_exchange() {
-      const board = new Board('risky_exchange', 2, 8);
+      const board = new Board('risky_exchange', 1, 8);
       board.length = 'medium';
       board.addRallyArea('exchange');
       board.addStartArea('roller');
@@ -257,7 +257,7 @@ export class BoardBox {
       return board;
     },
     chop_shop_challenge() {
-      const board = new Board('chop_shop_challenge', 2, 4);
+      const board = new Board('chop_shop_challenge', 1, 8);
       board.length = 'medium';
       board.addRallyArea('chop_shop', 0, 0, 180);
       board.addStartArea('simple');
@@ -268,7 +268,7 @@ export class BoardBox {
       return board;
     },
     pilgrimage() {
-      const board = new Board('pilgrimage', 2, 8, 12, 28);
+      const board = new Board('pilgrimage', 1, 8, 12, 28);
       board.length = 'long';
       board.addRallyArea('cross');
       board.addRallyArea('exchange', 0, 12, 180);
@@ -279,7 +279,9 @@ export class BoardBox {
       return board;
     },
     crowd_chess() {
-      const board = new Board('crowd_chess', 8, 12);
+      const board = new Board('crowd_chess', 1, 12);
+      // Only eight robot pictures exist, and this board seats up to twelve.
+      board.hidden = true;
       board.length = 'short';
       board.addRallyArea('crowd_chess');
       board.addStartArea('crowd');
@@ -288,7 +290,7 @@ export class BoardBox {
       return board;
     },
     robot_stew() {
-      const board = new Board('robot_stew', 2, 4);
+      const board = new Board('robot_stew', 1, 8);
       board.length = 'medium';
       board.addRallyArea('chop_shop');
       board.addStartArea('roller');
@@ -298,7 +300,7 @@ export class BoardBox {
       return board;
     },
     vault_assault() {
-      const board = new Board('vault_assault', 2, 4);
+      const board = new Board('vault_assault', 1, 8);
       board.length = 'short';
       board.addRallyArea('vault', 0, 0, 270);
       board.addStartArea('roller');
@@ -308,7 +310,7 @@ export class BoardBox {
       return board;
     },
     lost_bearings() {
-      const board = new Board('lost_bearings', 2, 4);
+      const board = new Board('lost_bearings', 1, 8);
       board.length = 'medium';
       board.addRallyArea('cross', 0, 0, 180);
       board.addStartArea('simple');
@@ -318,7 +320,7 @@ export class BoardBox {
       return board;
     },
     against_the_grain() {
-      const board = new Board('against_the_grain', 2, 4, 12, 28);
+      const board = new Board('against_the_grain', 1, 8, 12, 28);
       board.length = 'medium';
       board.addRallyArea('chop_shop');
       board.addRallyArea('chess', 0, 12, 90);
@@ -329,7 +331,7 @@ export class BoardBox {
       return board;
     },
     tricksy() {
-      const board = new Board('tricksy', 2, 4);
+      const board = new Board('tricksy', 1, 8);
       board.length = 'long';
       board.addRallyArea('cross');
       board.addStartArea('roller');
@@ -340,7 +342,7 @@ export class BoardBox {
       return board;
     },
     set_to_kill() {
-      const board = new Board('set_to_kill', 5, 8);
+      const board = new Board('set_to_kill', 1, 8);
       board.length = 'medium';
       board.addRallyArea('exchange', 0, 0, 180);
       board.addStartArea('roller');
@@ -351,7 +353,7 @@ export class BoardBox {
       return board;
     },
     factory_rejects() {
-      const board = new Board('factory_rejects', 5, 8);
+      const board = new Board('factory_rejects', 1, 8);
       board.length = 'short';
       board.addRallyArea('chop_shop', 0, 0, 180);
       board.addStartArea('roller');
@@ -361,7 +363,7 @@ export class BoardBox {
       return board;
     },
     tight_collar() {
-      const board = new Board('tight_collar', 2, 8, 12, 28);
+      const board = new Board('tight_collar', 1, 8, 12, 28);
       board.length = 'medium';
       board.addRallyArea('cross', 0, 0, 180);
       board.addRallyArea('chop_shop', 0, 12, 90);
@@ -371,7 +373,7 @@ export class BoardBox {
       return board;
     },
     ball_lightning() {
-      const board = new Board('ball_lightning', 2, 8);
+      const board = new Board('ball_lightning', 1, 8);
       board.length = 'short';
       board.addRallyArea('spin_zone', 0, 0, 90);
       board.addStartArea('simple');
@@ -382,7 +384,7 @@ export class BoardBox {
       return board;
     },
     flag_fry() {
-      const board = new Board('flag_fry', 2, 8);
+      const board = new Board('flag_fry', 1, 8);
       board.length = 'short';
       board.addRallyArea('cross', 0, 0, 180);
       board.addStartArea('simple');
@@ -392,7 +394,7 @@ export class BoardBox {
       return board;
     },
     custom_made() {
-      const board = new Board('custom_made', 4, 8, 12, 28);
+      const board = new Board('custom_made', 1, 8, 12, 28);
       board.length = 'long';
       board.addRallyArea('canner_row', 0, 0, 0);
       board.addStartArea('crowd', 0, 12, 180);
