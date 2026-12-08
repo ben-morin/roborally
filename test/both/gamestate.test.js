@@ -231,6 +231,32 @@ describe('nextGamePhaseAsync: IDLE -> DEAL', () => {
 
     expect(spy.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
+
+  describe('the ranked mark', () => {
+    const start = async (userIds) => {
+      stubBoard();
+      const game = await insertGame({ gamePhase: GameState.PHASE.IDLE });
+      for (const userId of userIds) {
+        const player = await insertPlayer(game._id, { name: userId, userId });
+        await insertCards(player._id, game._id);
+      }
+      await insertDeck(game._id, { cards: Array.from({ length: 30 }, (_, i) => i) });
+      guardRecursion('nextGamePhaseAsync');
+      const p = GameState.nextGamePhaseAsync(game._id);
+      await vi.runAllTimersAsync();
+      await p;
+      return Games.findOneAsync(game._id);
+    };
+
+    // Written, not left out: only `false` keeps a game out of the rankings.
+    it('is false for a game started by one player', async () => {
+      expect((await start(['solo'])).ranked).toBe(false);
+    });
+
+    it('is true for a game started by two', async () => {
+      expect((await start(['ann', 'bob'])).ranked).toBe(true);
+    });
+  });
 });
 
 // The timer is normally armed by the second-to-last submit, which never comes when only
@@ -551,6 +577,8 @@ describe('nextPlayPhaseAsync: MOVE_BOTS', () => {
 });
 
 describe('checkIfWeHaveAWinner (via CHECKPOINTS)', () => {
+  // The fixture writes no `ranked`, so this is also a game from before the mark: its win
+  // still counts.
   it('declares a winner once a player visits the final checkpoint, and calls buildHighscores', async () => {
     const board = stubBoard();
     board.checkpoints = [{ x: 0, y: 0, number: 1 }]; // single-checkpoint course
@@ -580,6 +608,38 @@ describe('checkIfWeHaveAWinner (via CHECKPOINTS)', () => {
     expect(highscores).toHaveBeenCalled();
     const winnerDoc = await Players.findOneAsync(winner._id);
     expect(winnerDoc.visited_checkpoints).toBe(1);
+    setBuildHighscores(async () => {});
+  });
+
+  it('names the winner of an unranked game but leaves the rankings alone', async () => {
+    const board = stubBoard();
+    board.checkpoints = [{ x: 0, y: 0, number: 1 }];
+    board.getTile(0, 0).checkpoint = 1;
+    const game = await insertGame({
+      playPhase: GameState.PLAY_PHASE.CHECKPOINTS,
+      playPhaseCount: 1,
+      ranked: false,
+    });
+    await insertPlayer(game._id, {
+      name: 'solo',
+      userId: 'solo_account',
+      position: { x: 0, y: 0 },
+      visited_checkpoints: 0,
+    });
+    const highscores = vi.fn().mockResolvedValue();
+    setBuildHighscores(highscores);
+
+    const p = GameState.nextPlayPhaseAsync(game._id);
+    await vi.runAllTimersAsync();
+    await p;
+
+    const gameDoc = await Games.findOneAsync(game._id);
+    expect(gameDoc.gamePhase).toBe(GameState.PHASE.ENDED);
+    expect(gameDoc.winner).toBe('solo');
+    expect(gameDoc.winnerUserId).toBeUndefined();
+    expect(highscores).not.toHaveBeenCalled();
+    const messages = (await Chat.find({ gameId: game._id }).fetchAsync()).map((c) => c.message);
+    expect(messages).toContain('Player solo won the game!!');
     setBuildHighscores(async () => {});
   });
 
@@ -679,6 +739,7 @@ describe('checkIfWeHaveAWinner (via CHECKPOINTS)', () => {
     expect(gameDoc.winnerUserId).toBeUndefined();
   });
 
+  // A game with no `ranked`, as above: from before the mark, so the win counts.
   it('declares the last robot standing the winner when only one of several players has lives left', async () => {
     stubBoard();
     const game = await insertGame({
@@ -691,6 +752,8 @@ describe('checkIfWeHaveAWinner (via CHECKPOINTS)', () => {
       lives: 1,
     });
     await insertPlayer(game._id, { userId: 'other_account', lives: 0 });
+    const highscores = vi.fn().mockResolvedValue();
+    setBuildHighscores(highscores);
 
     const p = GameState.nextPlayPhaseAsync(game._id);
     await vi.runAllTimersAsync();
@@ -700,6 +763,34 @@ describe('checkIfWeHaveAWinner (via CHECKPOINTS)', () => {
     expect(gameDoc.gamePhase).toBe(GameState.PHASE.ENDED);
     expect(gameDoc.winner).toBe(survivor.name);
     expect(gameDoc.winnerUserId).toBe(survivor.userId);
+    expect(highscores).toHaveBeenCalledTimes(1);
+    setBuildHighscores(async () => {});
+  });
+
+  it('names the last robot standing in an unranked game but leaves the rankings alone', async () => {
+    stubBoard();
+    const game = await insertGame({
+      playPhase: GameState.PLAY_PHASE.CHECKPOINTS,
+      playPhaseCount: 1,
+      ranked: false,
+    });
+    await insertPlayer(game._id, { name: 'survivor', userId: 'survivor_account', lives: 1 });
+    await insertPlayer(game._id, { userId: 'other_account', lives: 0 });
+    const highscores = vi.fn().mockResolvedValue();
+    setBuildHighscores(highscores);
+
+    const p = GameState.nextPlayPhaseAsync(game._id);
+    await vi.runAllTimersAsync();
+    await p;
+
+    const gameDoc = await Games.findOneAsync(game._id);
+    expect(gameDoc.gamePhase).toBe(GameState.PHASE.ENDED);
+    expect(gameDoc.winner).toBe('survivor');
+    expect(gameDoc.winnerUserId).toBeUndefined();
+    expect(highscores).not.toHaveBeenCalled();
+    const messages = (await Chat.find({ gameId: game._id }).fetchAsync()).map((c) => c.message);
+    expect(messages).toContain('Player survivor won the game!!');
+    setBuildHighscores(async () => {});
   });
 
   it('loops back to REVEAL_CARDS (incrementing playPhaseCount) when nobody has won and fewer than 5 registers have played', async () => {

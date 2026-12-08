@@ -306,8 +306,8 @@ export class Game {
 // two. `createGame` seeds them null and the startup backfill in server/backfill.ts fills them
 // in on games that predate that, so "absent" is no longer reachable.
 //
-// `winnerUserId` is the one deliberate exception: it is absent when there is no winner and
-// never null, because server/highscores.ts counts wins with an `$exists` filter.
+// `winnerUserId` is the one deliberate exception: it is absent when there is no win that
+// counts and never null, because server/highscores.ts counts wins with an `$exists` filter.
 const schema = {
   _id: ID,
   name: String,
@@ -365,6 +365,10 @@ const schema = {
   // it. Stored rather than derived because the live player count drops when someone leaves
   // a started game, and the ids already dealt still belong to the original deck.
   deckSize: Optional(Number),
+  // Whether the game had two players at once, written by the same claim and never turned
+  // off. `false` keeps its win and its seats out of the rankings; absent is a game from
+  // before the field, which counts as it always did.
+  ranked: Optional(Boolean),
   // The programming timer: -1 off, 1 running, 0 expired. Absent until the first deal, so
   // unlike `timerStartedAt` above it is genuinely two-state.
   timer: Optional(Number),

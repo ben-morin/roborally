@@ -100,10 +100,14 @@ async function nextGamePhaseAsync(gameId: string) {
     case GameState.PHASE.IDLE: {
       // The claim that starts the game is also where the deck is fixed: the seats cannot
       // change again in a way that should move a dealt card to the other deck.
-      const deckSize = CardLogic.deckSizeFor(await game.playerCntAsync());
+      const count = await game.playerCntAsync();
+      const deckSize = CardLogic.deckSizeFor(count);
+      // Written `false` too: only `false` keeps a game out of the rankings, since a game
+      // with no field predates it. A game started alone has nobody to lose to.
+      const ranked = count >= 2;
       if (
         !(await game.advanceAsync({
-          $set: { started: true, gamePhase: GameState.PHASE.DEAL, deckSize },
+          $set: { started: true, gamePhase: GameState.PHASE.DEAL, deckSize, ranked },
         }))
       )
         return;
@@ -476,6 +480,8 @@ async function checkIfWeHaveAWinner(game: Game) {
   let lastManStanding: Player | false = false;
   let livingPlayers = 0;
   const messages: string[] = [];
+  // An unranked game still names its winner; it only stays out of the rankings.
+  const ranked = game.ranked !== false;
 
   for (const i in players) {
     const player = players[i];
@@ -495,15 +501,17 @@ async function checkIfWeHaveAWinner(game: Game) {
           winner: player.name,
           // The aggregation key. `winner` is a display name and display names are not
           // unique; server/highscores.ts counts wins per account, so it needs this.
-          winnerUserId: player.userId,
+          ...(ranked ? { winnerUserId: player.userId } : {}),
           stopped: new Date().getTime(),
         },
       });
       if (!claimed) return true;
       messages.push(`Player ${player.name} won the game!!`);
       console.log(`Player won: ${player.name}`);
-      await buildHighscores();
-      console.log('after build highscores');
+      if (ranked) {
+        await buildHighscores();
+        console.log('after build highscores');
+      }
       ended = true;
       break;
     }
@@ -533,12 +541,12 @@ async function checkIfWeHaveAWinner(game: Game) {
       $set: {
         gamePhase: GameState.PHASE.ENDED,
         winner: survivor.name,
-        winnerUserId: survivor.userId,
+        ...(ranked ? { winnerUserId: survivor.userId } : {}),
         stopped: new Date().getTime(),
       },
     });
     if (!claimed) return true;
-    await buildHighscores();
+    if (ranked) await buildHighscores();
     ended = true;
   }
   for (const msg of messages) {

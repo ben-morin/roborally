@@ -25,20 +25,18 @@ interface Standing {
 export async function buildHighscores() {
   console.log('Building Highscores');
 
-  // `winnerUserId` is written only where there is a real winner, so its presence is the
-  // whole filter: a game still in progress has none, and neither does one that ended with
-  // 'Nobody'.
-  //
-  // A win by default — everyone else was destroyed, quit, or disconnected — counts the
-  // same as reaching the last checkpoint. That is deliberate; the field records who was
-  // left standing, not how.
+  // `winnerUserId` is written only for a win that counts, so its presence is the whole
+  // filter: a game still in progress has none, and neither does one that ended with
+  // 'Nobody' or one that never had two players.
   const wins = await Games.find(
     { winnerUserId: { $exists: true } },
     { fields: { winnerUserId: 1, stopped: 1 } }
   ).fetchAsync();
   // A seat counts from when its game was created: a player row keeps no time of its own.
-  const games = await Games.find({}, { fields: { submitted: 1 } }).fetchAsync();
+  const games = await Games.find({}, { fields: { submitted: 1, ranked: 1 } }).fetchAsync();
   const created = new Map(games.map((game) => [game._id, game.submitted]));
+  // Only `false` leaves a seat out: a game from before the field counts as it always did.
+  const unranked = new Set(games.filter((game) => game.ranked === false).map((game) => game._id));
   const seats = await Players.find({}, { fields: { userId: 1, gameId: 1 } }).fetchAsync();
   // The name each account has now, so a renamed player's row follows them.
   const users = await Meteor.users
@@ -53,7 +51,9 @@ export async function buildHighscores() {
     names
   );
   const mostPlayed = standings(
-    seats.map((seat) => ({ userId: seat.userId, at: created.get(seat.gameId) })),
+    seats
+      .filter((seat) => !unranked.has(seat.gameId))
+      .map((seat) => ({ userId: seat.userId, at: created.get(seat.gameId) })),
     names
   );
 

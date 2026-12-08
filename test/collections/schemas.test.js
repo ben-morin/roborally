@@ -70,6 +70,7 @@ const EXPECTED = {
     // the keys, so none of them can be required.
     optional: [
       'deckSize',
+      'ranked',
       'resumeAttempts',
       'segmentSnapshot',
       'timer',

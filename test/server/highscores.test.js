@@ -391,6 +391,27 @@ describe('mostPlayed', () => {
 
     expect(await listOf('mostPlayed')).toHaveLength(10);
   });
+
+  // A number a player could raise alone.
+  it('does not count a seat in a game that never had two players', async () => {
+    const solo = await Games.insertAsync({ ranked: false });
+    const ranked = await Games.insertAsync({ ranked: true });
+    await playedGame(solo, 'ann');
+    await playedGame(ranked, 'ann');
+    await playedGame(await Games.insertAsync({ ranked: false }), 'cy');
+
+    await buildHighscores();
+
+    expect(await listOf('mostPlayed')).toEqual([{ name: 'ann', value: 1, rank: 1 }]);
+  });
+
+  it('still counts a seat in a game from before the ranked mark', async () => {
+    await playedGame(await Games.insertAsync({ started: true }), 'ann');
+
+    await buildHighscores();
+
+    expect(await listOf('mostPlayed')).toEqual([{ name: 'ann', value: 1, rank: 1 }]);
+  });
 });
 
 // The reason both pipelines group on userId. Before usernames were unique, sign-up named
