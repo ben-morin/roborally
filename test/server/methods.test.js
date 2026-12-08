@@ -15,7 +15,7 @@ import {
 import { methodsConfig, simulatedMethods } from '../stubs/jam-method.js';
 import { insertCards, insertGame, insertPlayer } from '../helpers/fixtures.js';
 import { BoardBox } from '../../both/board_box.ts';
-import { CardLogic } from '../../both/cardlogic.ts';
+import { CardLogic, scheduleAutoSubmit } from '../../both/cardlogic.ts';
 import { GameLogic } from '../../both/gamelogic.ts';
 import { GameState } from '../../both/gamestate.ts';
 import { CHAT_GRACE_MS } from '../../both/methods/chat.ts';
@@ -281,18 +281,20 @@ describe('leaveGame', () => {
     await expect(call('leaveGame', { gameId: 'nope' })).rejects.toMatchObject({ error: 404 });
   });
 
-  it('refuses to let a seated player quit outside the program phase', async () => {
-    const user = await loginAs();
-    const gameId = await Games.insertAsync({
-      boardName: 'default',
-      started: true,
-      gamePhase: GameState.PHASE.PLAY,
-    });
-    await Players.insertAsync({ gameId, userId: user._id, name: 'ben' });
+  // The last leave removes the game, and only the program phase has no driver whose next
+  // read would find it gone.
+  it.each([GameState.PHASE.DEAL, GameState.PHASE.PLAY, GameState.PHASE.RESPAWN])(
+    'refuses to let a seated player quit outside the program phase (%s)',
+    async (gamePhase) => {
+      const user = await loginAs();
+      const gameId = await Games.insertAsync({ boardName: 'default', started: true, gamePhase });
+      await Players.insertAsync({ gameId, userId: user._id, name: 'ben' });
 
-    await expect(call('leaveGame', { gameId: gameId })).rejects.toMatchObject({ error: 403 });
-    expect(await Players.find({ gameId }).countAsync()).toBe(1);
-  });
+      await expect(call('leaveGame', { gameId: gameId })).rejects.toMatchObject({ error: 403 });
+      expect(await Players.find({ gameId }).countAsync()).toBe(1);
+      expect(await Games.findOneAsync(gameId)).toBeDefined();
+    }
+  );
 
   it('lets a spectator leave a running game (they hold no robot)', async () => {
     await loginAs();
@@ -326,21 +328,24 @@ describe('leaveGame', () => {
   );
 
   // As a plain update the ending left `step` alone, and a driver holding an older copy of
-  // the game could still claim, and write the game back to a live phase.
-  it('ends the game under the claim, so a driver still inside the turn loses its next one', async () => {
+  // the game could still claim, and write the game back to a live phase. The removal is
+  // held back here so the ending it follows can be read.
+  it('ends a game everyone left under the claim before it removes it', async () => {
     const user = await loginAs();
     const game = await insertGame();
     await insertPlayer(game._id, { userId: user._id, name: 'ben' });
-    await insertPlayer(game._id, { userId: 'other', name: 'survivor' });
     const driver = await Games.findOneAsync(game._id);
+    const remove = vi.spyOn(Game.prototype, 'removeWithChildrenAsync').mockResolvedValue();
 
     await call('leaveGame', { gameId: game._id });
 
+    expect(remove).toHaveBeenCalledTimes(1);
     expect(await driver.advanceAsync({ $set: { gamePhase: GameState.PHASE.PLAY } })).toBe(false);
     const gameDoc = await Games.findOneAsync(game._id);
     expect(gameDoc.step).toBe(game.step + 1);
     expect(gameDoc.gamePhase).toBe(GameState.PHASE.ENDED);
-    expect(gameDoc.winnerUserId).toBe('other');
+    expect(gameDoc.winner).toBe('Nobody');
+    expect(gameDoc.winnerUserId).toBeUndefined();
   });
 
   it('leaves the winner of a finished game alone, whoever leaves it afterwards', async () => {
@@ -370,7 +375,14 @@ describe('leaveGame', () => {
       gamePhase: GameState.PHASE.PROGRAM,
     });
     await Players.insertAsync({ gameId, userId: user._id, name: 'ben' });
-    await Players.insertAsync({ gameId, userId: 'other', name: 'other' });
+    // Still programming, so the leave drives nothing on.
+    await Players.insertAsync({
+      gameId,
+      userId: 'other',
+      name: 'other',
+      lives: 3,
+      submitted: false,
+    });
     await Cards.insertAsync({
       gameId,
       userId: user._id,
@@ -401,7 +413,13 @@ describe('leaveGame', () => {
       name: 'ben',
       optionCards: { extra_memory: true },
     });
-    await Players.insertAsync({ gameId, userId: 'other', name: 'other' });
+    await Players.insertAsync({
+      gameId,
+      userId: 'other',
+      name: 'other',
+      lives: 3,
+      submitted: false,
+    });
     await Decks.insertAsync({ gameId, cards: [], optionCards: [], discardedOptionCards: [] });
 
     await call('leaveGame', { gameId: gameId });
@@ -412,77 +430,93 @@ describe('leaveGame', () => {
     expect(await Players.find({ gameId, userId: user._id }).countAsync()).toBe(0);
   });
 
-  it('ends the game and rebuilds the highscores when one player is left', async () => {
-    const user = await loginAs();
-    const gameId = await Games.insertAsync({
-      boardName: 'default',
-      started: true,
-      gamePhase: GameState.PHASE.PROGRAM,
-    });
-    await Players.insertAsync({ gameId, userId: user._id, name: 'ben' });
+  // A leave that ended the game gave its last player a ranked win for one click.
+  it('lets the one player left play on: no winner, no rankings rebuild', async () => {
+    const user = await loginAs({ profile: { name: 'ben' } });
+    const game = await insertGame();
+    await insertPlayer(game._id, { userId: user._id, name: 'ben' });
     await Meteor.users.insertAsync({ _id: 'other', profile: { name: 'survivor' } });
-    await Players.insertAsync({ gameId, userId: 'other', name: 'survivor' });
-
-    await call('leaveGame', { gameId: gameId });
-
-    const game = await Games.findOneAsync(gameId);
-    expect(game.gamePhase).toBe(GameState.PHASE.ENDED);
-    expect(game.winner).toBe('survivor');
-    expect(game.stopped).toBeTypeOf('number');
-    // buildHighscores() ran for real — 'survivor' now tops mostWon.
-    expect(await Highscores.findOneAsync({ type: 'mostWon', rank: 1 })).toMatchObject({
-      name: 'survivor',
-      value: 1,
-    });
-  });
-
-  it("ends the game with winner 'Nobody' when the last player leaves", async () => {
-    const user = await loginAs();
-    const gameId = await Games.insertAsync({
-      boardName: 'default',
-      started: true,
-      gamePhase: GameState.PHASE.PROGRAM,
-    });
-    await Players.insertAsync({ gameId, userId: user._id, name: 'ben' });
-
-    await call('leaveGame', { gameId: gameId });
-
-    const game = await Games.findOneAsync(gameId);
-    expect(game.gamePhase).toBe(GameState.PHASE.ENDED);
-    expect(game.winner).toBe('Nobody');
-    // Unlike the last-player-standing branch, this one deliberately skips the rebuild:
-    // a game nobody won contributes nothing to mostWon.
-    expect(await Highscores.find().countAsync()).toBe(0);
-  });
-
-  // The card panel counts down and auto-submits on `timer` alone, whatever the phase.
-  it('stops a running clock when the leave ends the game for the last player standing', async () => {
-    const user = await loginAs();
-    const game = await insertGame({ timer: 1, timerStartedAt: new Date() });
-    await insertPlayer(game._id, { userId: user._id, name: 'ben', submitted: true });
     await insertPlayer(game._id, { userId: 'other', name: 'survivor' });
 
     await call('leaveGame', { gameId: game._id });
 
     const gameDoc = await Games.findOneAsync(game._id);
-    expect(gameDoc.gamePhase).toBe(GameState.PHASE.ENDED);
-    expect(gameDoc.winner).toBe('survivor');
-    expect(gameDoc.timer).toBe(-1);
-    expect(gameDoc.timerStartedAt).toBeNull();
+    expect(gameDoc.gamePhase).toBe(GameState.PHASE.PROGRAM);
+    expect(gameDoc.winner).toBeUndefined();
+    expect(gameDoc.winnerUserId).toBeUndefined();
+    expect(gameDoc.stopped).toBeUndefined();
+    expect(await Players.find({ gameId: game._id }).countAsync()).toBe(1);
+    expect(await messages(game._id)).toEqual(['ben left the game']);
+    expect(await Highscores.find().countAsync()).toBe(0);
   });
 
-  it('stops an expired clock when the last player leaves inside its grace', async () => {
+  it('removes a started game with its rows when the last player leaves', async () => {
     const user = await loginAs();
-    const game = await insertGame({ timer: 0 });
-    await insertPlayer(game._id, { userId: user._id, name: 'ben' });
+    const game = await insertGame();
+    const player = await insertPlayer(game._id, { userId: user._id, name: 'ben' });
+    await insertCards(player._id, game._id, { userId: user._id, handCards: [1, 2] });
+    await Decks.insertAsync({
+      gameId: game._id,
+      cards: [],
+      optionCards: [],
+      discardedOptionCards: [],
+    });
+    await Chat.insertAsync({ gameId: game._id, message: 'Game started', submitted: Date.now() });
 
     await call('leaveGame', { gameId: game._id });
 
-    const gameDoc = await Games.findOneAsync(game._id);
-    expect(gameDoc.gamePhase).toBe(GameState.PHASE.ENDED);
-    expect(gameDoc.winner).toBe('Nobody');
-    expect(gameDoc.timer).toBe(-1);
-    expect(gameDoc.timerStartedAt).toBeNull();
+    expect(await Games.findOneAsync(game._id)).toBeUndefined();
+    for (const rows of [Players, Cards, Decks, Chat]) {
+      expect(await rows.find({ gameId: game._id }).countAsync()).toBe(0);
+    }
+    // A game nobody won moves neither list.
+    expect(await Highscores.find().countAsync()).toBe(0);
+  });
+
+  // The card panel counts down and auto-submits on `timer` alone, whatever the phase.
+  it('keeps the clock of the one player left, then removes the game at the second leave', async () => {
+    const armedAt = new Date(Date.now() - 10_000);
+    const game = await insertGame({ timer: 1, timerStartedAt: armedAt });
+    await insertPlayer(game._id, { userId: 'ben', name: 'ben', submitted: true });
+    await insertPlayer(game._id, { userId: 'other', name: 'survivor' });
+
+    await loginAs('ben');
+    await call('leaveGame', { gameId: game._id });
+
+    // The same clock the survivor was already racing, as for any leave.
+    expect(await Games.findOneAsync(game._id)).toMatchObject({
+      gamePhase: GameState.PHASE.PROGRAM,
+      timer: 1,
+      timerStartedAt: armedAt,
+    });
+
+    await loginAs('other');
+    await call('leaveGame', { gameId: game._id });
+
+    expect(await Games.findOneAsync(game._id)).toBeUndefined();
+    expect(await Players.find({ gameId: game._id }).countAsync()).toBe(0);
+  });
+
+  // The game goes while its clock is still pending, which is now an ordinary event.
+  it('lets the clock of a game everyone left run out quietly', async () => {
+    vi.useFakeTimers();
+    try {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const user = await loginAs();
+      const armedAt = new Date();
+      const game = await insertGame({ timedRounds: true, timer: 1, timerStartedAt: armedAt });
+      await insertPlayer(game._id, { userId: user._id, name: 'ben' });
+      scheduleAutoSubmit(game._id, armedAt, game.roundSeconds * 1000);
+
+      await call('leaveGame', { gameId: game._id });
+      await vi.advanceTimersByTimeAsync(game.roundSeconds * 1000 + 2500 + 10);
+
+      expect(await Games.findOneAsync(game._id)).toBeUndefined();
+      expect(errors).not.toHaveBeenCalled();
+      expect(await Chat.find().countAsync()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // Leaving is the third way the set of players who still owe an answer can shrink, next

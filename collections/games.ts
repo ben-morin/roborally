@@ -279,11 +279,10 @@ export class Game {
       lives: { $gt: 0 },
     }).fetchAsync();
   }
-  // Cancelling a game: the rows that belong to it, then the document itself. Children
-  // first, because the game id is the only handle on them — a crash between the two leaves
-  // an empty lobby the owner can cancel again, where the other order would leave rows
-  // nothing can reach. Both callers are server-side: the `cancelGame` method and the
-  // unstarted-game cron job.
+  // Removing a game: the rows that belong to it, then the document itself. Children first,
+  // because the game id is the only handle on them — a crash between the two leaves a game
+  // with no rows, where the other order would leave rows nothing can reach. Every caller is
+  // server-side; a started game is ended first, so no phase is live under the removal.
   async removeWithChildrenAsync() {
     await Chat.removeAsync({ gameId: this._id });
     await Cards.removeAsync({ gameId: this._id });

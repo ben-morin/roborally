@@ -5,7 +5,7 @@ import { CardLogic, startTimerIfLastOwingAsync } from '../cardlogic.ts';
 import { isRoundSeconds } from '../clock.ts';
 import { gameNameProblem } from '../gameName.ts';
 import { GameLogic } from '../gamelogic.ts';
-import { GameState, buildHighscoresAsync } from '../gamestate.ts';
+import { GameState } from '../gamestate.ts';
 import { getUsername } from '../permissions.ts';
 import type { Doc } from '../schemas/infer.ts';
 import { checkArgsWith, schemas } from '../schemas/methods.ts';
@@ -24,11 +24,8 @@ import { Players, type Player } from '../../collections/players.ts';
 // import the functions instead of naming a method by string; the whole gain of jam:method
 // is that a typo is a build error rather than a 404 at click time.
 //
-// That import direction is also why nothing here may reach into `server/`. `leaveGame`
-// used to `import { buildHighscores } from '../../server/highscores.ts'`, which Meteor
-// excludes from the client bundle — the specifier would have no target. It calls
-// `buildHighscoresAsync()` from `both/gamestate.ts` instead, the same injected function
-// the phase machine ends a game with.
+// That import direction is also why nothing here may reach into `server/`: Meteor leaves it
+// out of the client bundle, so the specifier would have no target.
 
 // The seating half of `joinGame`, lifted out so `createGame` can finish the job itself.
 // It used to end with a nested `Meteor.callAsync` of `joinGame`, which still works on the
@@ -169,8 +166,8 @@ export const leaveGame = createMethod({
     const game = await Games.findOneAsync(gameId);
     if (!game) throw new Meteor.Error(404, 'Game id not found!');
 
-    // An onlooker has nothing to leave, and must stop here: the endings below count the
-    // players who are left, and would end a game the caller was never in.
+    // An onlooker has nothing to leave, and must stop here: the ending after a removal
+    // counts the players who are left, and would end a game the caller was never in.
     const leavingPlayer = await Players.findOneAsync({ gameId: game._id, userId: user._id });
     if (!leavingPlayer) return;
 
@@ -181,71 +178,78 @@ export const leaveGame = createMethod({
 
     const author = getUsername(user);
     console.log(`User ${author} leaving game ${gameId}`);
-
-    // Return any held cards to the deck before removing
-    if (game.started) {
-      const playerCards = await Cards.findOneAsync({ gameId: game._id, userId: user._id });
-      if (playerCards) {
-        const deck = await Decks.findOneAsync({ gameId: game._id });
-        if (deck) {
-          for (const c of playerCards.handCards) {
-            if (c >= 0) deck.cards.push(c);
-          }
-          for (const c of playerCards.chosenCards) {
-            if (c >= 0) deck.cards.push(c);
-          }
-          await deck.saveAsync();
-        }
-      }
-      // Held option cards go to the discard pile the same way, announced per card.
-      // Each discard re-reads the deck doc, so this must stay after the whole-doc
-      // deck update above or that write would clobber the discards.
-      for (const name of Object.keys(leavingPlayer.optionCards ?? {})) {
-        await leavingPlayer.discardOptionCardAsync(name);
-      }
-    }
-    await Cards.removeAsync({ gameId: game._id, userId: user._id });
-    await Players.removeAsync({ gameId: game._id, userId: user._id });
-    // A game that is over keeps its winner, whoever leaves it afterwards.
-    if (running) {
-      const players = await Players.find({ gameId: game._id }).fetchAsync();
-      if (players.length <= 1) {
-        if (players.length === 0) console.log('Nobody left in the game.');
-        await endAfterLeaveAsync(game._id, players[0] ?? null);
-      } else if (game.gamePhase === GameState.PHASE.PROGRAM) {
-        // The leaver was one of the players the others were waiting on, so the same call
-        // their submit would have made has to be made here — nothing else will make it.
-        // Re-read for a current `step`: the claims below are conditional on it.
-        const live = (await Games.findOneAsync(game._id))!;
-        if ((await startTimerIfLastOwingAsync(live)) === 0) {
-          // Nobody left to hear from. Drive the turn on exactly as the last submit would,
-          // but without awaiting it: the rest of the turn is half a minute of animation
-          // and this method answers the browser of the player walking out.
-          if (await live.advanceAsync({ $set: { timer: -1, timerStartedAt: null } })) {
-            void GameState.nextGamePhaseAsync(game._id).catch((err) =>
-              console.error(`could not drive game ${game._id} on after a leave`, err)
-            );
-          }
-        }
-      }
-    }
-    await game.chatAsync(`${author} left the game`);
+    await removePlayerAsync(game, leavingPlayer, `${author} left the game`);
   },
 });
 
-// A leave's ending, under the claim like every other: a plain update left `step` alone, so
-// a submit driving the turn into PLAY could write the game back to a live phase.
-// Re-read on each try for a current `step`, three tries as the admin's end has.
+// Every way a seated player goes ends here, so each leaves the game in the same state. A
+// leave never hands out a win: the players who remain play on, down to the last one, who
+// still has to win on the board. A started game nobody remains in ends and is removed.
+export async function removePlayerAsync(game: Game, player: Player, chatLine: string) {
+  const { _id: gameId } = game;
+  // Return any held cards to the deck before removing
+  if (game.started) {
+    const playerCards = await Cards.findOneAsync({ gameId, userId: player.userId });
+    if (playerCards) {
+      const deck = await Decks.findOneAsync({ gameId });
+      if (deck) {
+        for (const c of playerCards.handCards) {
+          if (c >= 0) deck.cards.push(c);
+        }
+        for (const c of playerCards.chosenCards) {
+          if (c >= 0) deck.cards.push(c);
+        }
+        await deck.saveAsync();
+      }
+    }
+    // Held option cards go to the discard pile the same way, announced per card.
+    // Each discard re-reads the deck doc, so this must stay after the whole-doc
+    // deck update above or that write would clobber the discards.
+    for (const name of Object.keys(player.optionCards ?? {})) {
+      await player.discardOptionCardAsync(name);
+    }
+  }
+  await Cards.removeAsync({ gameId, userId: player.userId });
+  await Players.removeAsync({ gameId, userId: player.userId });
+  // A game that is over keeps its winner, whoever leaves it afterwards.
+  if (game.started && game.gamePhase !== GameState.PHASE.ENDED) {
+    if ((await Players.find({ gameId }).countAsync()) === 0) {
+      console.log('Nobody left in the game.');
+      // Ended first: its rows cannot go from under a live phase. No chat line, as the
+      // chat goes with the game.
+      await endAfterLeaveAsync(gameId);
+      await game.removeWithChildrenAsync();
+      return;
+    }
+    if (game.gamePhase === GameState.PHASE.PROGRAM) {
+      // The leaver was one of the players the others were waiting on, so the same call
+      // their submit would have made has to be made here — nothing else will make it.
+      // Re-read for a current `step`: the claims below are conditional on it.
+      const live = (await Games.findOneAsync(gameId))!;
+      if ((await startTimerIfLastOwingAsync(live)) === 0) {
+        // Nobody left to hear from. Drive the turn on exactly as the last submit would,
+        // but without awaiting it: the rest of the turn is half a minute of animation
+        // and this method answers the browser of the player walking out.
+        if (await live.advanceAsync({ $set: { timer: -1, timerStartedAt: null } })) {
+          void GameState.nextGamePhaseAsync(gameId).catch((err) =>
+            console.error(`could not drive game ${gameId} on after a leave`, err)
+          );
+        }
+      }
+    }
+  }
+  await game.chatAsync(chatLine);
+}
+
+// The ending of a game everyone left, under the claim like every other: a plain update left
+// `step` alone, so a submit driving the turn into PLAY could write the game back to a live
+// phase. Re-read on each try for a current `step`, three tries as the admin's end has.
 const END_TRIES = 3;
-async function endAfterLeaveAsync(gameId: string, last: Player | null) {
+async function endAfterLeaveAsync(gameId: string) {
   for (let tries = 0; tries < END_TRIES; tries++) {
     const live = await Games.findOneAsync(gameId);
     if (!live || live.gamePhase === GameState.PHASE.ENDED) return;
-    if (await live.endAsync(last)) {
-      // A game nobody won adds nothing to the rankings.
-      if (last) await buildHighscoresAsync();
-      return;
-    }
+    if (await live.endAsync(null)) return;
   }
   throw new Meteor.Error(409, 'The game moved while it was being ended. Try again.');
 }

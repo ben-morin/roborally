@@ -9,6 +9,7 @@ import '../helpers/server.js';
 import { loginAs, resetFakeCollections, runStartup } from '../setup.js';
 import { runCronJob } from '../stubs/synced-cron.js';
 import { buildHighscores } from '../../server/highscores.ts';
+import { BoardBox } from '../../both/board_box.ts';
 import { GameState } from '../../both/gamestate.ts';
 import { Games } from '../../collections/games.ts';
 import { Highscores } from '../../collections/highscores.ts';
@@ -135,7 +136,8 @@ describe('games nobody won', () => {
     expect(await listOf('mostWon')).toEqual([]);
   });
 
-  it('excludes a game whose last player left', async () => {
+  // The game goes with its rows, so it cannot take a place among the finished games.
+  it('leaves nothing behind of a game whose last player left', async () => {
     const user = await loginAs();
     const gameId = await Games.insertAsync({
       boardName: 'default',
@@ -146,7 +148,7 @@ describe('games nobody won', () => {
 
     await Meteor.callAsync('leaveGame', { gameId });
 
-    expect((await Games.findOneAsync(gameId)).winner).toBe('Nobody');
+    expect(await Games.findOneAsync(gameId)).toBeUndefined();
     await buildHighscores();
     expect(await listOf('mostWon')).toEqual([]);
   });
@@ -177,10 +179,10 @@ describe('games nobody won', () => {
   });
 });
 
-// The counterpart to the block above: the three ways a game ends with a surviving player
-// who never reached the last checkpoint. All three count as wins — `winner` records who
-// was left standing, not how — and each path rebuilds the highscores itself as it ends
-// the game, so these assert on the ranking without calling buildHighscores() again.
+// The counterpart to the block above: a game left with one player who has not reached the
+// last checkpoint. The last robot standing counts, as it was won on the board, and so does
+// a disconnect for now; a quit hands nothing over. A path that ends a game rebuilds the
+// highscores itself, so these assert on the ranking without calling buildHighscores() again.
 describe('wins by default', () => {
   it('counts the last robot standing after the others were destroyed', async () => {
     const gameId = await Games.insertAsync({
@@ -217,20 +219,52 @@ describe('wins by default', () => {
     expect(await listOf('mostWon')).toEqual([{ name: 'ann', value: 1, rank: 1 }]);
   });
 
-  it('counts a win handed over when the only opponent quits', async () => {
+  // A quit that gave the win let friends hand wins out for one click.
+  it('counts no win when the only opponent quits, until the one left reaches the last flag', async () => {
     const user = await loginAs();
     const gameId = await Games.insertAsync({
       boardName: 'default',
       started: true,
+      ranked: true,
       gamePhase: GameState.PHASE.PROGRAM,
+      waitingForRespawn: [],
+      cardsToPlay: [],
     });
     await Players.insertAsync({ gameId, userId: user._id, name: 'quitter' });
     await account('ann', 'ann');
-    await Players.insertAsync({ gameId, userId: 'ann', name: 'ann' });
+    await Players.insertAsync({
+      gameId,
+      userId: 'ann',
+      name: 'ann',
+      lives: 3,
+      submitted: false,
+      position: { x: 0, y: 0 },
+      visited_checkpoints: 0,
+      needsRespawn: false,
+    });
 
     await Meteor.callAsync('leaveGame', { gameId });
 
-    expect((await Games.findOneAsync(gameId)).winner).toBe('ann');
+    expect((await Games.findOneAsync(gameId)).winner).toBeUndefined();
+    await buildHighscores();
+    expect(await listOf('mostWon')).toEqual([]);
+
+    // A later turn: ann touches the last flag.
+    await Games.updateAsync(gameId, {
+      $set: {
+        gamePhase: GameState.PHASE.PLAY,
+        playPhase: GameState.PLAY_PHASE.CHECKPOINTS,
+        playPhaseCount: 1,
+      },
+    });
+    const { checkpoints } = BoardBox.getBoard('default');
+    await Players.updateAsync({ gameId }, { $set: { visited_checkpoints: checkpoints.length } });
+    vi.useFakeTimers();
+    const running = GameState.nextPlayPhaseAsync(gameId);
+    await vi.advanceTimersByTimeAsync(1000);
+    await running;
+
+    expect((await Games.findOneAsync(gameId)).winnerUserId).toBe('ann');
     expect(await listOf('mostWon')).toEqual([{ name: 'ann', value: 1, rank: 1 }]);
   });
 

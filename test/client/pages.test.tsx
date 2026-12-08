@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The route table and the five pages: which components each page puts in which column,
-// the two started-game redirects, the loading state and the unknown-id bounce that the
+// the two started-game redirects, the loading state and the unknown-id bounces that the
 // FlowRouter actions used to own. Mounted through the real route table in a memory router,
 // so a test drives a URL and reads the page that comes out.
 import '@testing-library/jest-dom/vitest';
@@ -146,6 +146,23 @@ describe('the pages', () => {
     expect(rightPanel()).toContainElement(screen.getByRole('heading', { name: 'Program cards' }));
     expect(rightPanel()).toContainElement(screen.getByRole('heading', { name: 'Chat' }));
     expect(panels()).toHaveLength(3);
+  });
+
+  // A game everyone left is removed, and whoever still watches its board goes to the list.
+  it('/board/:id sends a game that is gone to the list, replacing the entry', () => {
+    const router = open('/board/no-such-game');
+
+    expect(router.state.location.pathname).toBe('/');
+    expect(router.state.historyAction).toBe('REPLACE');
+  });
+
+  it('/board/:id holds the board on Loading while the subscriptions are in flight', () => {
+    setSubscriptionsLoading(true);
+
+    const router = open('/board/not-here-yet');
+
+    expect(router.state.location.pathname).toBe('/board/not-here-yet');
+    expect(screen.getByText('Loading...')).toBeVisible();
   });
 
   it('shows the landing card on every route for a visitor', async () => {

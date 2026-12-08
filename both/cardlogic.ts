@@ -18,14 +18,14 @@ export interface CardType {
 // this exact function rather than reimplementing it, so the two cannot drift; the guards
 // below are what make calling it a second time safe.
 export async function autoSubmitIfTimedOut(gameId: string, expectedStart: Date) {
-  // A game removed while its timer is running makes this throw, exactly as it did before
-  // the types; the `!` records that rather than changing it.
-  const game = (await Games.findOneAsync(gameId))!;
-  // Bail out if the game has left the program phase, if the timer has been reset (manual
-  // submit completed the turn) or if a new timer instance was started for a later turn —
-  // without this check, a stale setTimeout from a previous turn can auto-submit a player
-  // who still has time on their current programming timer.
+  const game = await Games.findOneAsync(gameId);
+  // Bail out if the game is gone (everyone left it while its clock ran), if it has left the
+  // program phase, if the timer has been reset (manual submit completed the turn) or if a
+  // new timer instance was started for a later turn — without this check, a stale
+  // setTimeout from a previous turn can auto-submit a player who still has time on their
+  // current programming timer.
   if (
+    !game ||
     game.gamePhase !== GameState.PHASE.PROGRAM ||
     game.timer !== 1 ||
     game.timerStartedAt == null ||
@@ -105,8 +105,7 @@ export function scheduleAutoSubmit(gameId: string, timerStart: Date, delayMs: nu
       autoSubmitIfTimedOut(gameId, timerStart).catch(async (err) => {
         console.error(`autoSubmitIfTimedOut failed for game ${gameId}`, err);
         // Say so in the game chat: without this the turn simply stops and the
-        // players have no idea why. Guarded because the most likely reason for
-        // getting here is that the game no longer exists.
+        // players have no idea why. Guarded because the game can be gone by now.
         try {
           const game = await Games.findOneAsync(gameId);
           await game?.chatAsync(

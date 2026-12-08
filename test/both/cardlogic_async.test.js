@@ -282,7 +282,7 @@ describe('submitCardsAsync', () => {
     vi.useRealTimers();
   });
 
-  it('contains a failure inside the auto-submit timer instead of rejecting, and names the game', async () => {
+  it('lets the auto-submit timer of a removed game run out quietly', async () => {
     vi.useFakeTimers();
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const game = await insertGame();
@@ -298,22 +298,13 @@ describe('submitCardsAsync', () => {
 
     await CardLogic.submitCardsAsync(first); // arms the 30s timer
 
-    // The game disappears before the timer fires. Not hypothetical: the lobby's delete
-    // button (client/views/game/game_page.js) and the unstarted-game cron both remove
-    // games outright, and the pending setTimeout has no idea.
+    // The game disappears before the timer fires: the last player left it, and the
+    // pending setTimeout has no idea.
     await Games.removeAsync(game._id);
 
-    // The callback is fire-and-forget, so the only thing standing between this and an
-    // unhandled rejection is the .catch().
-    await expect(
-      vi.advanceTimersByTimeAsync(GameLogic.TIMER * 1000 + 2500 + 10)
-    ).resolves.not.toThrow();
+    await vi.advanceTimersByTimeAsync(GameLogic.TIMER * 1000 + 2500 + 10);
 
-    expect(errors).toHaveBeenCalledTimes(1);
-    expect(errors.mock.calls[0][0]).toBe(`autoSubmitIfTimedOut failed for game ${game._id}`);
-    expect(errors.mock.calls[0][1]).toBeInstanceOf(TypeError);
-
-    // Nothing is announced here: the game is gone, so there is no chat to announce into.
+    expect(errors).not.toHaveBeenCalled();
     expect(await Chat.find().countAsync()).toBe(0);
     vi.useRealTimers();
   });

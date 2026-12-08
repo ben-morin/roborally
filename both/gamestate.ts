@@ -69,8 +69,9 @@ export function setBuildHighscores(fn: () => Promise<void>) {
   buildHighscores = fn;
 }
 
-// For code in both/ that ends a game outside the phase machine (leaveGame). Same
-// injected function; the default no-op is never reached, for the reason above.
+// For code in both/ outside the phase machine that moves the rankings: a rename, an
+// admin's delete. Same injected function; the default no-op is never reached, for the
+// reason above.
 export function buildHighscoresAsync() {
   return buildHighscores();
 }

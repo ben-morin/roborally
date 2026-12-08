@@ -2,18 +2,26 @@
 // The three subscriptions were the route's and are this page's now. Subscribing to
 // `players` is also what tells the server somebody is waiting on this game — see
 // server/publications.ts.
-import { useSubscribe } from 'meteor/react-meteor-data';
+import { Navigate } from 'react-router';
+import { useSubscribe, useTracker } from 'meteor/react-meteor-data';
+import { Games } from '../../../collections/games.ts';
 import { Board } from '../board/Board.tsx';
 import { CardPanel } from '../cards/CardPanel.tsx';
 import { ChatPanel } from '../chat/ChatPanel.tsx';
 import { Panel } from '../layout/Panel.tsx';
+import { paths } from '../routes.ts';
 import { useRouteParam } from '../useRouteParam.ts';
 
 export function BoardPage() {
   const gameId = useRouteParam('_id');
-  useSubscribe('games');
+  const gamesLoading = useSubscribe('games')();
   useSubscribe(gameId ? 'players' : undefined, gameId);
   useSubscribe(gameId ? 'cards' : undefined, gameId);
+  const gone = useTracker(() => !gameId || !Games.findOne(gameId), [gameId]);
+
+  // A game everyone left is removed under whoever still watches it. No dialog, unlike the
+  // lobby's: the last player's own leave removes the game under them too.
+  if (!gamesLoading && gone) return <Navigate to={paths.gameList()} replace />;
 
   return (
     <div className="cols">
