@@ -169,15 +169,14 @@ export const leaveGame = createMethod({
     const game = await Games.findOneAsync(gameId);
     if (!game) throw new Meteor.Error(404, 'Game id not found!');
 
-    if (
-      game.started &&
-      game.gamePhase !== GameState.PHASE.ENDED &&
-      game.gamePhase !== GameState.PHASE.PROGRAM
-    ) {
-      const stillPlaying = await Players.findOneAsync({ gameId: game._id, userId: user._id });
-      if (stillPlaying) {
-        throw new Meteor.Error(403, 'You can only leave during the program phase');
-      }
+    // An onlooker has nothing to leave, and must stop here: the endings below count the
+    // players who are left, and would end a game the caller was never in.
+    const leavingPlayer = await Players.findOneAsync({ gameId: game._id, userId: user._id });
+    if (!leavingPlayer) return;
+
+    const running = game.started && game.gamePhase !== GameState.PHASE.ENDED;
+    if (running && game.gamePhase !== GameState.PHASE.PROGRAM) {
+      throw new Meteor.Error(403, 'You can only leave during the program phase');
     }
 
     const author = getUsername(user);
@@ -201,42 +200,18 @@ export const leaveGame = createMethod({
       // Held option cards go to the discard pile the same way, announced per card.
       // Each discard re-reads the deck doc, so this must stay after the whole-doc
       // deck update above or that write would clobber the discards.
-      const leavingPlayer = await Players.findOneAsync({ gameId: game._id, userId: user._id });
-      if (leavingPlayer) {
-        for (const name of Object.keys(leavingPlayer.optionCards ?? {})) {
-          await leavingPlayer.discardOptionCardAsync(name);
-        }
+      for (const name of Object.keys(leavingPlayer.optionCards ?? {})) {
+        await leavingPlayer.discardOptionCardAsync(name);
       }
     }
     await Cards.removeAsync({ gameId: game._id, userId: user._id });
     await Players.removeAsync({ gameId: game._id, userId: user._id });
-    if (game.started) {
+    // A game that is over keeps its winner, whoever leaves it afterwards.
+    if (running) {
       const players = await Players.find({ gameId: game._id }).fetchAsync();
-      if (players.length === 1) {
-        // Both endings stop the clock too: a leave mid-countdown would otherwise leave the
-        // last player's card panel counting down on a finished game.
-        await Games.updateAsync(game._id, {
-          $set: {
-            gamePhase: GameState.PHASE.ENDED,
-            winner: players[0].name,
-            winnerUserId: players[0].userId,
-            stopped: new Date().getTime(),
-            timer: -1,
-            timerStartedAt: null,
-          },
-        });
-        await buildHighscoresAsync();
-      } else if (players.length === 0) {
-        console.log('Nobody left in the game.');
-        await Games.updateAsync(game._id, {
-          $set: {
-            gamePhase: GameState.PHASE.ENDED,
-            winner: 'Nobody',
-            stopped: new Date().getTime(),
-            timer: -1,
-            timerStartedAt: null,
-          },
-        });
+      if (players.length <= 1) {
+        if (players.length === 0) console.log('Nobody left in the game.');
+        await endAfterLeaveAsync(game._id, players[0] ?? null);
       } else if (game.gamePhase === GameState.PHASE.PROGRAM) {
         // The leaver was one of the players the others were waiting on, so the same call
         // their submit would have made has to be made here — nothing else will make it.
@@ -257,6 +232,23 @@ export const leaveGame = createMethod({
     await game.chatAsync(`${author} left the game`);
   },
 });
+
+// A leave's ending, under the claim like every other: a plain update left `step` alone, so
+// a submit driving the turn into PLAY could write the game back to a live phase.
+// Re-read on each try for a current `step`, three tries as the admin's end has.
+const END_TRIES = 3;
+async function endAfterLeaveAsync(gameId: string, last: Player | null) {
+  for (let tries = 0; tries < END_TRIES; tries++) {
+    const live = await Games.findOneAsync(gameId);
+    if (!live || live.gamePhase === GameState.PHASE.ENDED) return;
+    if (await live.endAsync(last)) {
+      // A game nobody won adds nothing to the rankings.
+      if (last) await buildHighscoresAsync();
+      return;
+    }
+  }
+  throw new Meteor.Error(409, 'The game moved while it was being ended. Try again.');
+}
 
 // The owner's counterpart to leaveGame: the whole game goes, rows and all. It replaces a
 // client-side `Games.remove(id)` that landed through the app's only `allow` rule and took
@@ -358,8 +350,16 @@ export const startGame = createMethod({
   name: 'startGame',
   validate: checkArgsWith(schemas.startGame),
   async run({ gameId }: Doc<typeof schemas.startGame>) {
+    // Logged in, as in createGame above.
+    const user = (await Meteor.userAsync())!;
     const game = await Games.findOneAsync(gameId);
     if (!game) throw new Meteor.Error(404, 'Game id not found!');
+
+    if (game.userId !== user._id) {
+      throw new Meteor.Error(403, 'Only the owner can start the game.');
+    }
+    // A second start would put every robot of a running game back on its start point.
+    if (game.started) throw new Meteor.Error(409, 'Game already started.');
     // A board the catalog lost: the lobby shows the pit, and the owner picks another.
     if (!BoardBox.hasBoard(game.boardName)) {
       throw new Meteor.Error(409, 'Board not available');

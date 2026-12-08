@@ -305,6 +305,63 @@ describe('leaveGame', () => {
     await expect(call('leaveGame', { gameId: gameId })).resolves.not.toThrow();
   });
 
+  // The endings count the players who are left. An onlooker's call used to reach them, so
+  // any signed-in user could end a solo game, in any phase, and hand its player a ranked win.
+  it.each([GameState.PHASE.PROGRAM, GameState.PHASE.PLAY])(
+    'changes nothing when an onlooker calls it on a solo game (%s)',
+    async (gamePhase) => {
+      await loginAs();
+      const game = await insertGame({ gamePhase });
+      await insertPlayer(game._id, { userId: 'solo', name: 'solo' });
+
+      await call('leaveGame', { gameId: game._id });
+
+      const gameDoc = await Games.findOneAsync(game._id);
+      expect(gameDoc.gamePhase).toBe(gamePhase);
+      expect(gameDoc.winner).toBeUndefined();
+      expect(await Players.find({ gameId: game._id }).countAsync()).toBe(1);
+      expect(await messages(game._id)).toEqual([]);
+      expect(await Highscores.find().countAsync()).toBe(0);
+    }
+  );
+
+  // As a plain update the ending left `step` alone, and a driver holding an older copy of
+  // the game could still claim, and write the game back to a live phase.
+  it('ends the game under the claim, so a driver still inside the turn loses its next one', async () => {
+    const user = await loginAs();
+    const game = await insertGame();
+    await insertPlayer(game._id, { userId: user._id, name: 'ben' });
+    await insertPlayer(game._id, { userId: 'other', name: 'survivor' });
+    const driver = await Games.findOneAsync(game._id);
+
+    await call('leaveGame', { gameId: game._id });
+
+    expect(await driver.advanceAsync({ $set: { gamePhase: GameState.PHASE.PLAY } })).toBe(false);
+    const gameDoc = await Games.findOneAsync(game._id);
+    expect(gameDoc.step).toBe(game.step + 1);
+    expect(gameDoc.gamePhase).toBe(GameState.PHASE.ENDED);
+    expect(gameDoc.winnerUserId).toBe('other');
+  });
+
+  it('leaves the winner of a finished game alone, whoever leaves it afterwards', async () => {
+    const user = await loginAs();
+    const game = await insertGame({
+      gamePhase: GameState.PHASE.ENDED,
+      winner: 'ben',
+      winnerUserId: user._id,
+      stopped: 1,
+    });
+    await insertPlayer(game._id, { userId: user._id, name: 'ben' });
+    await insertPlayer(game._id, { userId: 'other', name: 'other' });
+
+    await call('leaveGame', { gameId: game._id });
+
+    const gameDoc = await Games.findOneAsync(game._id);
+    expect(gameDoc.winner).toBe('ben');
+    expect(gameDoc.winnerUserId).toBe(user._id);
+    expect(gameDoc.stopped).toBe(1);
+  });
+
   it('returns held hand and chosen cards to the deck before removing the player', async () => {
     const user = await loginAs();
     const gameId = await Games.insertAsync({
@@ -850,17 +907,58 @@ describe('setTimedRounds', () => {
 
 describe('startGame', () => {
   it('refuses to start with more players than the board seats', async () => {
-    await loginAs();
-    const gameId = await Games.insertAsync({ boardName: 'default', max_player: 1 });
+    const user = await loginAs();
+    const gameId = await Games.insertAsync({
+      userId: user._id,
+      boardName: 'default',
+      max_player: 1,
+    });
     await Players.insertAsync({ gameId, userId: 'a', name: 'a', position: { x: -1, y: -1 } });
     await Players.insertAsync({ gameId, userId: 'b', name: 'b', position: { x: -1, y: -1 } });
 
-    await expect(call('startGame', { gameId: gameId })).rejects.toMatchObject({ error: 403 });
+    await expect(call('startGame', { gameId: gameId })).rejects.toMatchObject({
+      error: 403,
+      reason: 'Too many players.',
+    });
+  });
+
+  // Any signed-in caller could start a game, a running one too: every robot went back to a
+  // start point and the phase machine was driven a second time.
+  it('refuses a caller who does not own the game, and a game already started', async () => {
+    const nextPhase = vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue();
+    const owner = await loginAs();
+    const lobby = await insertGame({
+      userId: owner._id,
+      gamePhase: GameState.PHASE.IDLE,
+      started: false,
+    });
+    await insertPlayer(lobby._id, { userId: owner._id, name: 'owner' });
+    const running = await insertGame({ userId: owner._id });
+    const robot = await insertPlayer(running._id, {
+      userId: owner._id,
+      name: 'owner',
+      position: { x: 4, y: 4 },
+    });
+
+    await expect(call('startGame', { gameId: running._id })).rejects.toMatchObject({
+      error: 409,
+      reason: 'Game already started.',
+    });
+    expect((await Players.findOneAsync(robot._id)).position).toEqual({ x: 4, y: 4 });
+
+    await loginAs('stranger');
+    await expect(call('startGame', { gameId: lobby._id })).rejects.toMatchObject({
+      error: 403,
+      reason: 'Only the owner can start the game.',
+    });
+    expect(nextPhase).not.toHaveBeenCalled();
+    expect(await messages(lobby._id)).toEqual([]);
   });
 
   it('refuses a board the catalog no longer has', async () => {
-    await loginAs();
+    const user = await loginAs();
     const gameId = await Games.insertAsync({
+      userId: user._id,
       boardName: 'gone_board',
       min_player: 1,
       max_player: 8,
@@ -874,8 +972,13 @@ describe('startGame', () => {
   });
 
   it('refuses to start with fewer players than the board needs', async () => {
-    await loginAs();
-    const gameId = await Games.insertAsync({ boardName: 'default', min_player: 2, max_player: 8 });
+    const user = await loginAs();
+    const gameId = await Games.insertAsync({
+      userId: user._id,
+      boardName: 'default',
+      min_player: 2,
+      max_player: 8,
+    });
     await Players.insertAsync({ gameId, userId: 'a', name: 'a', position: { x: -1, y: -1 } });
 
     await expect(call('startGame', { gameId: gameId })).rejects.toMatchObject({
@@ -885,9 +988,14 @@ describe('startGame', () => {
   });
 
   it('refuses more players than any deck covers, whatever the board declares', async () => {
-    await loginAs();
+    const user = await loginAs();
     // A board seating 20 would still deal off the end of the 126-card deck.
-    const gameId = await Games.insertAsync({ boardName: 'default', min_player: 1, max_player: 20 });
+    const gameId = await Games.insertAsync({
+      userId: user._id,
+      boardName: 'default',
+      min_player: 1,
+      max_player: 20,
+    });
     for (let i = 0; i <= CardLogic.MAX_PLAYERS; i++) {
       await Players.insertAsync({
         gameId,
@@ -915,8 +1023,9 @@ describe('startGame', () => {
 
   it('places every robot on a start point and advances the phase', async () => {
     const nextPhase = vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue();
-    await loginAs();
+    const user = await loginAs();
     const gameId = await Games.insertAsync({
+      userId: user._id,
       boardName: 'default',
       max_player: 8,
       gamePhase: GameState.PHASE.IDLE,
@@ -944,8 +1053,9 @@ describe('startGame', () => {
   // The lobby is gone once the game starts, so the chat is where the mode is on record.
   it.each([30, 60, 90])('says so in the chat when the game has %i-second rounds', async (n) => {
     vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue();
-    await loginAs();
+    const user = await loginAs();
     const game = await insertGame({
+      userId: user._id,
       gamePhase: GameState.PHASE.IDLE,
       started: false,
       timedRounds: true,
@@ -964,8 +1074,9 @@ describe('startGame', () => {
   it('two concurrent starts deal one hand each', async () => {
     vi.useFakeTimers();
     try {
-      await loginAs();
+      const user = await loginAs();
       const game = await insertGame({
+        userId: user._id,
         gamePhase: GameState.PHASE.IDLE,
         started: false,
         max_player: 8,
