@@ -4,8 +4,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetFakeCollections } from '../setup.js';
 import { GameState } from '../../both/gamestate.ts';
+import { Cards } from '../../collections/cards.ts';
+import { Chat } from '../../collections/chat.ts';
+import { Decks } from '../../collections/deck.ts';
 import { Games } from '../../collections/games.ts';
-import { insertGame, insertPlayer } from '../helpers/fixtures.js';
+import { JoinRequests } from '../../collections/joinRequests.ts';
+import { Players } from '../../collections/players.ts';
+import { insertCards, insertDeck, insertGame, insertPlayer } from '../helpers/fixtures.js';
 
 beforeEach(() => resetFakeCollections());
 afterEach(() => vi.restoreAllMocks());
@@ -204,5 +209,48 @@ describe('deckSizeAsync / newDeckAsync', () => {
     for (let i = 0; i < 9; i++) await insertPlayer(game._id, { userId: `user_${i}` });
 
     expect(await game.deckSizeAsync()).toBe(126);
+  });
+});
+
+describe('removeWithChildrenAsync', () => {
+  // A row in every child collection, and a join request in each of the four states.
+  async function gameWithChildren() {
+    const game = await insertGame();
+    const player = await insertPlayer(game._id);
+    await insertCards(player._id, game._id);
+    await insertDeck(game._id);
+    await Chat.insertAsync({ gameId: game._id, message: 'hi', submitted: 1 });
+    for (const [userId, status] of [
+      ['ann', 'pending'],
+      ['bob', 'approved'],
+      ['cat', 'denied'],
+      ['dan', 'dismissed'],
+    ]) {
+      await JoinRequests.insertAsync({
+        _id: `${game._id}:${userId}`,
+        gameId: game._id,
+        userId,
+        name: userId,
+        status,
+        askedAt: 1,
+        answeredAt: status === 'pending' ? null : 2,
+      });
+    }
+    return game;
+  }
+
+  it("removes the game and every row it owns, join requests included, and no other game's", async () => {
+    const game = await gameWithChildren();
+    const other = await gameWithChildren();
+
+    await game.removeWithChildrenAsync();
+
+    for (const collection of [Chat, Cards, Players, Decks, JoinRequests]) {
+      expect(await collection.find({ gameId: game._id }).countAsync()).toBe(0);
+      expect(await collection.find({ gameId: other._id }).countAsync()).toBeGreaterThan(0);
+    }
+    expect(await JoinRequests.find({ gameId: other._id }).countAsync()).toBe(4);
+    expect(await Games.findOneAsync(game._id)).toBeUndefined();
+    expect(await Games.findOneAsync(other._id)).toBeDefined();
   });
 });

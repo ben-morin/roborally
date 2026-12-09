@@ -1,10 +1,11 @@
 // Publications are cursor factories, so these run the real handler with `this.userId`
 // bound the way the DDP layer binds it and assert on what the cursor yields. Three of them
-// are security-relevant and all are pinned here: `cards` is the only publication scoped
-// to the subscriber, and `onlineUsers`, `userNames` and `adminUsers` are the only ones that hand out
+// are security-relevant and all are pinned here: `cards` sends the subscriber only their
+// own hand, and `onlineUsers`, `userNames` and `adminUsers` are the only ones that hand out
 // documents belonging to somebody else — so they are the ones whose *fields* have to be
 // asserted, not just which documents come back. `adminGames` sends only to an admin, and
 // its fields are pinned too, so the turn's bookkeeping never reaches a browser.
+// `joinRequests` sends a denied or dismissed row only to its own user and the owner.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '../helpers/server.js';
 import {
@@ -19,6 +20,7 @@ import { Cards } from '../../collections/cards.ts';
 import { Chat } from '../../collections/chat.ts';
 import { Games } from '../../collections/games.ts';
 import { Highscores } from '../../collections/highscores.ts';
+import { JoinRequests } from '../../collections/joinRequests.ts';
 import { Players } from '../../collections/players.ts';
 import { GameState } from '../../both/gamestate.ts';
 import { markBooted } from '../../server/boot.ts';
@@ -39,6 +41,7 @@ describe('publication registration', () => {
       'chat',
       'games',
       'highscores',
+      'joinRequests',
       'onlineUsers',
       'players',
       'userNames',
@@ -557,6 +560,78 @@ describe('cards', () => {
 
     // `this.userId` is null, and no Cards document carries a null userId.
     expect((await runPublication('cards', { userId: null }, 'g1')).fetch()).toEqual([]);
+  });
+});
+
+describe('joinRequests', () => {
+  const request = (gameId, userId, status) =>
+    JoinRequests.insertAsync({
+      _id: `${gameId}:${userId}`,
+      gameId,
+      userId,
+      name: userId,
+      status,
+      askedAt: 1000,
+      answeredAt: status === 'pending' ? null : 2000,
+    });
+
+  // `ann` owns both games. Somebody else's row in each state, and a row in another game.
+  async function seed() {
+    const game = await insertGame({ userId: 'ann', author: 'ann' });
+    const other = await insertGame({ userId: 'ann', author: 'ann' });
+    await request(game._id, 'cat', 'pending');
+    await request(game._id, 'dan', 'approved');
+    await request(game._id, 'eve', 'denied');
+    await request(game._id, 'fay', 'dismissed');
+    await request(other._id, 'gus', 'pending');
+    return game;
+  }
+
+  const sentTo = async (gameId) =>
+    (await runPublication('joinRequests', {}, gameId))
+      .fetch()
+      .map((row) => row.userId)
+      .sort();
+
+  it('sends nothing to a logged-out subscriber, and says it is ready', async () => {
+    const game = await seed();
+    logout();
+    const ready = vi.fn();
+
+    expect(await runPublication('joinRequests', { ready }, game._id)).toBeUndefined();
+    expect(ready).toHaveBeenCalled();
+  });
+
+  it("sends a signed-in stranger the game's pending and approved rows: no other game's, and nobody's denied or dismissed one", async () => {
+    const game = await seed();
+    await loginAs('bob');
+
+    expect(await sentTo(game._id)).toEqual(['cat', 'dan']);
+  });
+
+  it.each(['pending', 'approved', 'denied', 'dismissed'])(
+    'sends a guest their own %s row',
+    async (status) => {
+      const game = await seed();
+      await request(game._id, 'bob', status);
+      await loginAs('bob');
+
+      expect(await sentTo(game._id)).toEqual(['bob', 'cat', 'dan']);
+    }
+  );
+
+  it("sends the owner every row of the game, and no other game's", async () => {
+    const game = await seed();
+    await loginAs('ann');
+
+    expect(await sentTo(game._id)).toEqual(['cat', 'dan', 'eve', 'fay']);
+  });
+
+  it('sends nothing for a game that does not exist', async () => {
+    await seed();
+    await loginAs('bob');
+
+    expect(await sentTo('gone')).toEqual([]);
   });
 });
 

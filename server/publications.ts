@@ -4,6 +4,7 @@ import { Cards } from '../collections/cards.ts';
 import { Chat } from '../collections/chat.ts';
 import { Games } from '../collections/games.ts';
 import { Highscores } from '../collections/highscores.ts';
+import { JOIN_REQUEST_STATUS, JoinRequests } from '../collections/joinRequests.ts';
 import { Players } from '../collections/players.ts';
 import { nudgeGameAsync } from './resume.ts';
 
@@ -154,6 +155,25 @@ Meteor.publish('cards', function (gameId: string) {
   // which is the right answer — so the assertion is about the schema calling the field a
   // string, not about the null being impossible.
   return Cards.find({ gameId, userId: this.userId as string });
+});
+
+// A guest's panel counts the pending and approved rows to know whether it may ask, and the
+// chat names who asked and who was let in. A denial is told to nobody, so a denied or
+// dismissed row goes only to its own user and to the owner. The owner is judged once, at
+// subscribe: an owner handed the game later gets the extra rows at the next subscribe.
+Meteor.publish('joinRequests', async function (gameId: string) {
+  checkArgs({ gameId }, gameIdOnly);
+  if (!this.userId) return this.ready();
+
+  const game = await Games.findOneAsync(gameId, { fields: { userId: 1 } });
+  if (game?.userId === this.userId) return JoinRequests.find({ gameId });
+  return JoinRequests.find({
+    gameId,
+    $or: [
+      { status: { $in: [JOIN_REQUEST_STATUS.PENDING, JOIN_REQUEST_STATUS.APPROVED] } },
+      { userId: this.userId },
+    ],
+  });
 });
 
 Meteor.publish('highscores', function () {

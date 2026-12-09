@@ -10,8 +10,8 @@
 // stub: CardLogic/GameLogic/GameState tests drive genuine read-mutate-updateAsync
 // round trips through Games/Players/Cards/Decks, the same way the app does. Only the
 // operators actually used by both/, collections/ and server/ are implemented (equality,
-// dotted paths, $gt/$gte/$lt/$lte/$ne/$exists/$not, $set/$inc/$unset/$push on write,
-// sort/skip/limit
+// dotted paths, $gt/$gte/$lt/$lte/$ne/$exists/$not/$in, a top-level $or,
+// $set/$inc/$unset/$push on write, sort/skip/limit
 // and an all-inclusion or all-exclusion `fields` on find) —
 // anything wider throws loudly rather than silently mismatching.
 //
@@ -89,9 +89,19 @@ function ordered(v, bound) {
 
 function matchesSelector(doc, selector) {
   if (typeof selector === 'string') return doc._id === selector;
-  return Object.entries(selector).every(([key, cond]) =>
-    matchesCondition(getPathValues(doc, key), cond)
-  );
+  return Object.entries(selector).every(([key, cond]) => {
+    if (key === '$or') {
+      if (!Array.isArray(cond) || cond.length === 0) {
+        throw new Error('FakeCollection: $or needs a non-empty array');
+      }
+      return cond.some((branch) => matchesSelector(doc, branch));
+    }
+    // Read as a field path, any other top-level operator would match nothing, silently.
+    if (key.startsWith('$')) {
+      throw new Error(`FakeCollection: unsupported query operator "${key}"`);
+    }
+    return matchesCondition(getPathValues(doc, key), cond);
+  });
 }
 
 // One field's condition against every value the path reached. Split out of
@@ -127,6 +137,17 @@ function matchesCondition(values, cond) {
           return opVal === null ? !some((v) => v == null) : !some((v) => v === opVal);
         case '$exists':
           return some((v) => v !== undefined) === opVal;
+        case '$in':
+          // Equality against each listed value, so a listed null matches a missing field
+          // and a Date matches by value, as in Mongo. A subdocument would need Mongo's
+          // exact-match rule, which nothing here implements.
+          if (!Array.isArray(opVal)) throw new Error('FakeCollection: $in needs an array');
+          return opVal.some((wanted) => {
+            if (wanted !== null && typeof wanted === 'object' && !(wanted instanceof Date)) {
+              throw new Error('FakeCollection: $in takes plain values only');
+            }
+            return matchesCondition(values, wanted);
+          });
         case '$not':
           // The negation of the inner condition, so it also matches a document missing
           // the field — `{f: {$not: {$gte: 3}}}` matches one with no `f` at all. The
@@ -398,9 +419,16 @@ class FakeCollection {
   }
 
   // The insert itself, uncounted by the crash hook, so that an upsert is one write and
-  // not two.
+  // not two. A taken `_id` is refused as Mongo refuses it: a row keyed on purpose (one
+  // join request per user and game) relies on that refusal, and an overwrite would hide it.
   _insert(doc) {
     const _id = doc._id || `${this.name}_${++this._seq}`;
+    if (this._docs.has(_id)) {
+      throw Object.assign(
+        new Error(`E11000 duplicate key error collection: ${this.name} dup key: { _id: "${_id}" }`),
+        { name: 'MongoServerError', code: 11000 }
+      );
+    }
     this._docs.set(_id, structuredClone({ ...doc, _id }));
     return _id;
   }

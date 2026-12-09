@@ -14,6 +14,7 @@ import type { Doc } from '../schemas/infer.ts';
 import { checkArgsWith, schemas } from '../schemas/methods.ts';
 import { Chat } from '../../collections/chat.ts';
 import { Games } from '../../collections/games.ts';
+import { JoinRequests } from '../../collections/joinRequests.ts';
 import { Players } from '../../collections/players.ts';
 import { canSendMail } from './accounts.ts';
 
@@ -253,6 +254,8 @@ export const adminDeleteUser = createMethod({
     await Players.updateAsync({ userId }, { $set: { name } }, { multi: true });
     await Games.updateAsync({ userId }, { $set: { author: name } }, { multi: true });
     await Games.updateAsync({ winnerUserId: userId }, { $set: { winner: name } }, { multi: true });
+    // The requests go with the account: nobody is left to seat or to keep out.
+    await JoinRequests.removeAsync({ userId });
     // Finished games keep their rows; the ranking counts only accounts that exist, so the
     // rebuild drops this one. Each live session watches its login token, so removing the
     // document also logs the user out.

@@ -17,6 +17,7 @@ import { adminEmails, isAdminUser } from '../../both/permissions.ts';
 import { Chat } from '../../collections/chat.ts';
 import { Games } from '../../collections/games.ts';
 import { Highscores } from '../../collections/highscores.ts';
+import { JoinRequests } from '../../collections/joinRequests.ts';
 import { Players } from '../../collections/players.ts';
 import { buildHighscores } from '../../server/highscores.ts';
 import { insertGame, insertPlayer } from '../helpers/fixtures.js';
@@ -612,6 +613,31 @@ describe('adminDeleteUser', () => {
     ]);
     expect(await Games.findOneAsync(won._id)).toMatchObject({ author: 'Annie', winner: 'Annie' });
     expect(await Games.findOneAsync(lost._id)).toMatchObject({ author: 'bob', winner: 'bob' });
+  });
+
+  // A guest who asked has no seat, so a running game does not hold the delete up.
+  it("removes the user's join requests in every game, and nobody else's", async () => {
+    await insertAnn();
+    const running = await insertGame({ name: 'Race', userId: 'bob' });
+    const over = await insertGame({ name: 'old', userId: 'bob', winner: 'Nobody' });
+    const ask = (gameId, userId, status) =>
+      JoinRequests.insertAsync({
+        _id: `${gameId}:${userId}`,
+        gameId,
+        userId,
+        name: userId,
+        status,
+        askedAt: 1,
+        answeredAt: status === 'pending' ? null : 2,
+      });
+    await ask(running._id, 'ann', 'approved');
+    await ask(over._id, 'ann', 'denied');
+    await ask(running._id, 'cat', 'pending');
+
+    await remove();
+
+    expect(await stored('ann')).toBeUndefined();
+    expect((await JoinRequests.find({}).fetchAsync()).map((r) => r.userId)).toEqual(['cat']);
   });
 
   // No `buildHighscores()` after the delete: the method rebuilds the rankings itself.

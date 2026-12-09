@@ -1,7 +1,7 @@
 // Tests for the fake itself. Everything else in the suite trusts FakeCollection to behave
 // like Mongo, so the pieces that were added for a reason — rather than copied from the
-// driver — get their own coverage here: $push, exclusion projections and the crash hook
-// the resumable-turn property test drives.
+// driver — get their own coverage here: $push, $in and $or, the refusal of a taken `_id`,
+// exclusion projections and the crash hook the resumable-turn property test drives.
 import { beforeEach, describe, expect, it } from 'vitest';
 import { crashAtWrite, resetFakeCollections, SimulatedCrash, writeCount } from './setup.js';
 
@@ -72,6 +72,67 @@ describe('selector equality', () => {
     expect(await tags({ at: { $gt: new Date(0) } })).toEqual(['older']);
     expect(await tags({ at: { $lte: 0 } })).toEqual(['number']);
     expect(await tags({ at: { $gte: 0 } })).toEqual(['number']);
+  });
+});
+
+describe('$in and $or', () => {
+  const tags = async (selector) => (await docs.find(selector).fetchAsync()).map((d) => d.tag);
+
+  it('$in matches any listed value, and a listed null matches a missing field', async () => {
+    await docs.insertAsync({ tag: 'a', status: 'pending' });
+    await docs.insertAsync({ tag: 'b', status: 'approved' });
+    await docs.insertAsync({ tag: 'c', status: 'denied' });
+    await docs.insertAsync({ tag: 'd' });
+
+    expect(await tags({ status: { $in: ['pending', 'approved'] } })).toEqual(['a', 'b']);
+    expect(await tags({ status: { $in: ['denied', null] } })).toEqual(['c', 'd']);
+    expect(await tags({ status: { $in: [] } })).toEqual([]);
+  });
+
+  it('$in throws on anything but an array of plain values', async () => {
+    await docs.insertAsync({ status: 'pending' });
+
+    expect(() => docs.find({ status: { $in: 'pending' } }).fetch()).toThrow(/needs an array/);
+    expect(() => docs.find({ status: { $in: [{ a: 1 }] } }).fetch()).toThrow(/plain values/);
+  });
+
+  it('$or matches when any branch does, alongside the other keys', async () => {
+    await docs.insertAsync({ tag: 'a', gameId: 'g1', status: 'pending', userId: 'u1' });
+    await docs.insertAsync({ tag: 'b', gameId: 'g1', status: 'denied', userId: 'u2' });
+    await docs.insertAsync({ tag: 'c', gameId: 'g1', status: 'denied', userId: 'u3' });
+    await docs.insertAsync({ tag: 'd', gameId: 'g2', status: 'pending', userId: 'u2' });
+
+    expect(await tags({ gameId: 'g1', $or: [{ status: 'pending' }, { userId: 'u2' }] })).toEqual([
+      'a',
+      'b',
+    ]);
+  });
+
+  it('throws on an empty $or and on any other top-level operator', async () => {
+    await docs.insertAsync({ status: 'pending' });
+
+    expect(() => docs.find({ $or: [] }).fetch()).toThrow(/non-empty array/);
+    expect(() => docs.find({ $and: [{ status: 'pending' }] }).fetch()).toThrow(
+      /unsupported query operator "\$and"/
+    );
+  });
+});
+
+describe('a taken _id', () => {
+  it('is refused on insert, as Mongo refuses it, and the first document stays', async () => {
+    await docs.insertAsync({ _id: 'g1:u1', n: 1 });
+
+    await expect(docs.insertAsync({ _id: 'g1:u1', n: 2 })).rejects.toMatchObject({ code: 11000 });
+    expect((await docs.findOneAsync('g1:u1')).n).toBe(1);
+  });
+
+  it('is refused on an upsert whose selector matches nothing', async () => {
+    await docs.insertAsync({ _id: 'g1:u1', status: 'denied' });
+
+    await expect(
+      docs.upsertAsync({ _id: 'g1:u1', status: 'pending' }, { $set: { n: 1 } })
+    ).rejects.toMatchObject({ code: 11000 });
+    expect(await docs.findOneAsync('g1:u1')).toEqual({ _id: 'g1:u1', status: 'denied' });
   });
 });
 

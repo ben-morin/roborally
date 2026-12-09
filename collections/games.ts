@@ -10,6 +10,7 @@ import { shuffle } from '../both/shuffle.ts';
 import { Cards, type CardDoc } from './cards.ts';
 import { Chat } from './chat.ts';
 import { Decks, newDeck, type DeckDoc } from './deck.ts';
+import { JoinRequests } from './joinRequests.ts';
 import { Players, type Player, type PlayerDoc } from './players.ts';
 
 // [0, 1, ... count - 1] — the card ids of a full deck.
@@ -287,6 +288,7 @@ export class Game {
     await Cards.removeAsync({ gameId: this._id });
     await Players.removeAsync({ gameId: this._id });
     await Decks.removeAsync({ gameId: this._id });
+    await JoinRequests.removeAsync({ gameId: this._id });
     await Games.removeAsync(this._id);
   }
 }
@@ -367,6 +369,8 @@ const schema = {
   // off. `false` keeps its win and its seats out of the rankings; absent is a game from
   // before the field, which counts as it always did.
   ranked: Optional(Boolean),
+  // True once the owner turns join requests off. Absent or false, a guest may ask for a seat.
+  joinRequestsClosed: Optional(Boolean),
   // The programming timer: -1 off, 1 running, 0 expired. Absent until the first deal, so
   // unlike `timerStartedAt` above it is genuinely two-state.
   timer: Optional(Number),

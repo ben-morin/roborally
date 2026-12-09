@@ -13,9 +13,10 @@ import { Chat } from '../../collections/chat.ts';
 import { Decks } from '../../collections/deck.ts';
 import { Games } from '../../collections/games.ts';
 import { Highscores } from '../../collections/highscores.ts';
+import { JoinRequests } from '../../collections/joinRequests.ts';
 import { Players } from '../../collections/players.ts';
 
-const COLLECTIONS = { Cards, Chat, Decks, Games, Highscores, Players };
+const COLLECTIONS = { Cards, Chat, Decks, Games, Highscores, JoinRequests, Players };
 
 // name -> { required, optional }. Each collection lands here in the commit that attaches
 // its schema, so a collection missing from this table has no schema attached yet.
@@ -70,6 +71,7 @@ const EXPECTED = {
     // the keys, so none of them can be required.
     optional: [
       'deckSize',
+      'joinRequestsClosed',
       'ranked',
       'resumeAttempts',
       'segmentSnapshot',
@@ -106,6 +108,11 @@ const EXPECTED = {
     // Rebuilt wholesale each time, so a row is complete but for a date none of its games kept.
     required: ['_id', 'type', 'name', 'value', 'rank'],
     optional: ['reachedAt'],
+  },
+  JoinRequests: {
+    // Every field from the first write: a waiting request carries `answeredAt` as null.
+    required: ['_id', 'gameId', 'userId', 'name', 'status', 'askedAt', 'answeredAt'],
+    optional: [],
   },
 };
 
