@@ -133,7 +133,7 @@ export async function rescheduleRespawnClocksAsync() {
 export async function endGameOnGoneBoardAsync(gameId: string) {
   const game = await Games.findOneAsync(gameId);
   if (!game) return false;
-  const ended = await game.endAsync(null);
+  const ended = await game.endAsync();
   if (ended) {
     await game.chatAsync(`Board ${game.boardName} is no longer available; the game has ended`);
     console.log(`Ended game ${gameId}: board ${game.boardName} is not in the catalog`);

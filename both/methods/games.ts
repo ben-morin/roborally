@@ -249,7 +249,7 @@ async function endAfterLeaveAsync(gameId: string) {
   for (let tries = 0; tries < END_TRIES; tries++) {
     const live = await Games.findOneAsync(gameId);
     if (!live || live.gamePhase === GameState.PHASE.ENDED) return;
-    if (await live.endAsync(null)) return;
+    if (await live.endAsync()) return;
   }
   throw new Meteor.Error(409, 'The game moved while it was being ended. Try again.');
 }

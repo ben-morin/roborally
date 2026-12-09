@@ -150,17 +150,16 @@ export class Game {
     for (const [field, by] of Object.entries($inc)) counters[field] = (counters[field] ?? 0) + by;
     return true;
   }
-  // The one way a game ends with no checkpoint reached: the last player standing, or
-  // nobody. Ending is a transition, so it takes the claim like every other write in the
-  // turn chain: a driver still inside the turn would otherwise write the game back to a
-  // live phase, ENDED and live at once. Only a real winner gets a `winnerUserId` — its
-  // absence is what server/highscores.ts reads as "no win here". Returns the claim's answer.
-  async endAsync(player: Pick<PlayerDoc, 'name' | 'userId'> | null) {
+  // A game ended off the board — a gone board, an admin's end, a game everyone left — has
+  // no winner, and no `winnerUserId`, which server/highscores.ts reads as "no win here".
+  // Ending is a transition, so it takes the claim like every other write in the turn
+  // chain: a driver still inside the turn would otherwise write the game back to a live
+  // phase, ENDED and live at once. Returns the claim's answer.
+  async endAsync() {
     return await this.advanceAsync({
       $set: {
         gamePhase: GameState.PHASE.ENDED,
-        winner: player ? player.name : 'Nobody',
-        ...(player ? { winnerUserId: player.userId } : {}),
+        winner: 'Nobody',
         stopped: Date.now(),
         // The clock stops with the game: the card panel counts down on `timer` alone.
         timer: -1,

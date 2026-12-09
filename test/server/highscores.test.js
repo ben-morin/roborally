@@ -153,9 +153,13 @@ describe('games nobody won', () => {
     expect(await listOf('mostWon')).toEqual([]);
   });
 
-  it('excludes a game everyone disconnected from', async () => {
+  it('leaves nothing behind of a game everyone disconnected from', async () => {
     await Meteor.users.insertAsync({ _id: 'ann', status: { online: false } });
-    const gameId = await Games.insertAsync({ started: true, min_player: 2 });
+    const gameId = await Games.insertAsync({
+      started: true,
+      gamePhase: GameState.PHASE.PROGRAM,
+      step: 0,
+    });
     await Players.insertAsync({ gameId, userId: 'ann', name: 'ann' });
 
     vi.useFakeTimers();
@@ -163,7 +167,7 @@ describe('games nobody won', () => {
     await vi.advanceTimersByTimeAsync(10_000);
     await running;
 
-    expect((await Games.findOneAsync(gameId)).winner).toBe('Nobody');
+    expect(await Games.findOneAsync(gameId)).toBeUndefined();
     await buildHighscores();
     expect(await listOf('mostWon')).toEqual([]);
   });
@@ -180,9 +184,9 @@ describe('games nobody won', () => {
 });
 
 // The counterpart to the block above: a game left with one player who has not reached the
-// last checkpoint. The last robot standing counts, as it was won on the board, and so does
-// a disconnect for now; a quit hands nothing over. A path that ends a game rebuilds the
-// highscores itself, so these assert on the ranking without calling buildHighscores() again.
+// last checkpoint. The last robot standing counts, as it was won on the board; a quit or a
+// disconnect hands nothing over. A path that ends a game rebuilds the highscores itself, so
+// these assert on the ranking without calling buildHighscores() again.
 describe('wins by default', () => {
   it('counts the last robot standing after the others were destroyed', async () => {
     const gameId = await Games.insertAsync({
@@ -268,11 +272,22 @@ describe('wins by default', () => {
     expect(await listOf('mostWon')).toEqual([{ name: 'ann', value: 1, rank: 1 }]);
   });
 
-  it('counts a win left behind when the only opponent disconnects', async () => {
-    await Meteor.users.insertAsync({ _id: 'ann', status: { online: true } });
+  // The other way a game used to be won by default.
+  it('counts no win when the only opponent disconnects', async () => {
+    await Meteor.users.insertAsync({
+      _id: 'ann',
+      profile: { name: 'ann' },
+      status: { online: true },
+    });
     await Meteor.users.insertAsync({ _id: 'bob', status: { online: false } });
-    const gameId = await Games.insertAsync({ started: true, min_player: 2 });
-    await Players.insertAsync({ gameId, userId: 'ann', name: 'ann' });
+    const gameId = await Games.insertAsync({
+      started: true,
+      ranked: true,
+      gamePhase: GameState.PHASE.PROGRAM,
+      step: 0,
+    });
+    // Still programming, so the removal drives nothing on.
+    await Players.insertAsync({ gameId, userId: 'ann', name: 'ann', lives: 3, submitted: false });
     await Players.insertAsync({ gameId, userId: 'bob', name: 'bob' });
 
     vi.useFakeTimers();
@@ -280,8 +295,10 @@ describe('wins by default', () => {
     await vi.advanceTimersByTimeAsync(10_000);
     await running;
 
-    expect((await Games.findOneAsync(gameId)).winner).toBe('ann');
-    expect(await listOf('mostWon')).toEqual([{ name: 'ann', value: 1, rank: 1 }]);
+    expect(await Players.find({ gameId }).countAsync()).toBe(1);
+    expect((await Games.findOneAsync(gameId)).winner).toBeUndefined();
+    await buildHighscores();
+    expect(await listOf('mostWon')).toEqual([]);
   });
 
   it('ranks a default win level with a checkpoint win', async () => {

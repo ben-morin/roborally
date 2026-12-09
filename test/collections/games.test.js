@@ -163,11 +163,13 @@ describe('endAsync', () => {
   ])('stops a %s programming clock', async (_state, clock) => {
     const game = await insertGame(clock);
 
-    expect(await game.endAsync(null)).toBe(true);
+    expect(await game.endAsync()).toBe(true);
 
     const stored = await Games.findOneAsync(game._id);
     expect(stored.gamePhase).toBe(GameState.PHASE.ENDED);
     expect(stored.winner).toBe('Nobody');
+    // Its absence is what keeps the game out of the rankings.
+    expect(stored.winnerUserId).toBeUndefined();
     expect(stored.timer).toBe(-1);
     expect(stored.timerStartedAt).toBeNull();
   });
@@ -177,7 +179,7 @@ describe('endAsync', () => {
     const game = await insertGame({ timer: 1, timerStartedAt: armedAt });
     await Games.updateAsync(game._id, { $inc: { step: 1 } });
 
-    expect(await game.endAsync(null)).toBe(false);
+    expect(await game.endAsync()).toBe(false);
 
     const stored = await Games.findOneAsync(game._id);
     expect(stored.gamePhase).toBe(GameState.PHASE.PROGRAM);

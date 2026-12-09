@@ -18,7 +18,7 @@ import { GameState } from '../../both/gamestate.ts';
 import { Cards } from '../../collections/cards.ts';
 import { Chat } from '../../collections/chat.ts';
 import { Decks } from '../../collections/deck.ts';
-import { Games } from '../../collections/games.ts';
+import { Games, MAX_RESUME_ATTEMPTS } from '../../collections/games.ts';
 import { Highscores } from '../../collections/highscores.ts';
 import { Players } from '../../collections/players.ts';
 import { LEGACY_BOARD_ORDER } from '../../server/backfill.ts';
@@ -998,24 +998,23 @@ describe(ABANDONED, () => {
 
   // mizzao:user-status marks every user offline in its own Meteor.startup, and clients
   // need seconds — after a long outage, minutes of DDP back-off — to reconnect. Without
-  // the grace a restart could end every live game as "Nobody" or hand it to the first
-  // player back.
+  // the grace a restart could take every player out of every live game.
   it('does nothing for five minutes after boot, then works again', async () => {
     const boot = new Date('2026-08-27T12:00:00Z');
     vi.setSystemTime(boot);
     await runStartup();
     await user('a', { online: false });
-    const gameId = await Games.insertAsync({ started: true, min_player: 2 });
-    await Players.insertAsync({ gameId, userId: 'a', name: 'ann' });
+    const game = await insertGame();
+    await insertPlayer(game._id, { userId: 'a', name: 'ann' });
 
     vi.setSystemTime(boot.getTime() + BOOT_GRACE_MS - 1000);
     await runWithRecheck(ABANDONED);
-    expect((await Games.findOneAsync(gameId)).gamePhase).toBeUndefined();
-    expect(await Chat.find({ gameId }).countAsync()).toBe(0);
+    expect(await Players.find({ gameId: game._id }).countAsync()).toBe(1);
+    expect(await Chat.find({ gameId: game._id }).countAsync()).toBe(0);
 
     vi.setSystemTime(boot.getTime() + BOOT_GRACE_MS);
     await runWithRecheck(ABANDONED);
-    expect((await Games.findOneAsync(gameId)).gamePhase).toBe(GameState.PHASE.ENDED);
+    expect(await Games.findOneAsync(game._id)).toBeUndefined();
   });
 
   // The default is measured against production's DDP back-off. A test run has no back-off
@@ -1026,136 +1025,195 @@ describe(ABANDONED, () => {
     vi.setSystemTime(boot);
     await runStartup();
     await user('a', { online: false });
-    const gameId = await Games.insertAsync({ started: true, min_player: 2 });
-    await Players.insertAsync({ gameId, userId: 'a', name: 'ann' });
+    const game = await insertGame();
+    await insertPlayer(game._id, { userId: 'a', name: 'ann' });
 
     // Ten seconds in, the default grace would still be sitting this one out.
     vi.setSystemTime(boot.getTime() + 10_000);
     await runWithRecheck(ABANDONED);
-    expect((await Games.findOneAsync(gameId)).gamePhase).toBeUndefined();
+    expect(await Players.find({ gameId: game._id }).countAsync()).toBe(1);
 
     setSettings({ BOOT_GRACE_SEC: 10 });
     vi.setSystemTime(boot.getTime() + 10_000);
     await runWithRecheck(ABANDONED);
-    expect((await Games.findOneAsync(gameId)).gamePhase).toBe(GameState.PHASE.ENDED);
+    expect(await Games.findOneAsync(game._id)).toBeUndefined();
   });
 
-  // Ending a game is a transition, so it has to take the claim like every other write in
-  // the turn chain. It used to be a plain update, which left `step` alone — and the
-  // stalled-turn sweep replaying a PLAY segment takes ~30 s while this job ticks every
-  // minute, so a driver was very often still inside the turn. Its next claim still matched
-  // and wrote the game back to a live phase, leaving it ENDED and live at once. This job
-  // filters on a missing `winner`, so it never looked at that game again.
-  it('cannot be written over by a driver still inside the turn', async () => {
-    await user('a', { online: false });
-    const gameId = await Games.insertAsync({
-      started: true,
-      min_player: 2,
-      step: 7,
+  // A row cannot be removed under a play segment, so the job waits for the program phase,
+  // as a leave does. A replay of a PLAY segment runs ~30 s, inside this job's minute.
+  it('leaves a game outside the program phase for the next tick', async () => {
+    await user('a', { online: true });
+    await user('b', { online: false });
+    const game = await insertGame({
       gamePhase: GameState.PHASE.PLAY,
       playPhase: GameState.PLAY_PHASE.MOVE_BOTS,
     });
-    await Players.insertAsync({ gameId, userId: 'a', name: 'ann' });
-    // What a replay holds while it runs: the document as it was when it took its claim.
-    const driver = await Games.findOneAsync(gameId);
+    await insertPlayer(game._id, { userId: 'a', name: 'ann' });
+    await insertPlayer(game._id, { userId: 'b', name: 'bob' });
 
     await runWithRecheck(ABANDONED);
 
-    const claimed = await driver.advanceAsync({
-      $set: { playPhase: GameState.PLAY_PHASE.LASERS },
-    });
+    expect(await Games.findOneAsync(game._id)).toEqual(game);
+    expect(await Players.find({ gameId: game._id }).countAsync()).toBe(2);
+    expect(await Chat.find({ gameId: game._id }).countAsync()).toBe(0);
 
-    expect(claimed).toBe(false);
-    const game = await Games.findOneAsync(gameId);
-    expect(game.gamePhase).toBe(GameState.PHASE.ENDED);
-    expect(game.winner).toBe('Nobody');
+    await Games.updateAsync(game._id, { $set: { gamePhase: GameState.PHASE.PROGRAM } });
+    await runWithRecheck(ABANDONED);
+
+    expect(await Players.find({ gameId: game._id }).countAsync()).toBe(1);
   });
 
-  it("ends a game with winner 'Nobody' when every player has gone", async () => {
+  // A parked game is stuck outside the program phase, where nobody can leave it. Nothing
+  // drives it any more, so the job takes it whole once every player has gone.
+  it('removes a parked game with its rows when every player has gone, in any phase', async () => {
     await user('a', { online: false });
-    const gameId = await Games.insertAsync({ started: true, min_player: 2 });
-    await Players.insertAsync({ gameId, userId: 'a', name: 'ann' });
+    await user('b', { online: false });
+    const game = await insertGame({
+      gamePhase: GameState.PHASE.PLAY,
+      playPhase: GameState.PLAY_PHASE.MOVE_BOTS,
+      resumeAttempts: MAX_RESUME_ATTEMPTS,
+    });
+    for (const userId of ['a', 'b']) {
+      const player = await insertPlayer(game._id, { userId, name: userId });
+      await insertCards(player._id, game._id, { userId });
+    }
+    await insertDeck(game._id);
 
     await runWithRecheck(ABANDONED);
 
-    const game = await Games.findOneAsync(gameId);
-    expect(game.gamePhase).toBe(GameState.PHASE.ENDED);
-    expect(game.winner).toBe('Nobody');
-    // No winnerUserId: its absence is exactly what keeps this game out of the ranking.
-    expect(game.winnerUserId).toBeUndefined();
-    expect(game.stopped).toBeTypeOf('number');
+    expect(await Games.findOneAsync(game._id)).toBeUndefined();
+    for (const rows of [Players, Cards, Decks, Chat]) {
+      expect(await rows.find({ gameId: game._id }).countAsync()).toBe(0);
+    }
   });
 
-  it('awards the win to the last player still connected', async () => {
-    await user('a', { online: true, name: 'ann' });
-    await user('b', { online: false, name: 'bob' });
-    const gameId = await Games.insertAsync({ started: true, min_player: 2 });
-    await Players.insertAsync({ gameId, userId: 'a', name: 'ann' });
-    await Players.insertAsync({ gameId, userId: 'b', name: 'bob' });
+  // Whole or not at all: the player still online could not leave it, and waits for an admin.
+  it('leaves a parked game alone while one of its players is online', async () => {
+    await user('a', { online: true });
+    await user('b', { online: false });
+    const game = await insertGame({
+      gamePhase: GameState.PHASE.PLAY,
+      playPhase: GameState.PLAY_PHASE.MOVE_BOTS,
+      resumeAttempts: MAX_RESUME_ATTEMPTS,
+    });
+    await insertPlayer(game._id, { userId: 'a', name: 'ann' });
+    await insertPlayer(game._id, { userId: 'b', name: 'bob' });
 
     await runWithRecheck(ABANDONED);
 
-    const game = await Games.findOneAsync(gameId);
-    expect(game.gamePhase).toBe(GameState.PHASE.ENDED);
-    expect(game.winner).toBe('ann');
-    // The display name is for the board; the userId is what the ranking groups on.
-    expect(game.winnerUserId).toBe('a');
-    // The last-man-standing branch rebuilds the highscores; the 'Nobody' one does not.
-    expect(await Highscores.findOneAsync({ type: 'mostWon' })).toMatchObject({ name: 'ann' });
+    expect(await Games.findOneAsync(game._id)).toEqual(game);
+    expect(await Players.find({ gameId: game._id }).countAsync()).toBe(2);
+    expect(await Chat.find({ gameId: game._id }).countAsync()).toBe(0);
   });
 
-  // The rule reads the seats, not the board's minimum: every board starts with one player.
-  it('awards that win on a board that starts with one player too', async () => {
-    await user('a', { online: true, name: 'ann' });
-    await user('b', { online: false, name: 'bob' });
-    const gameId = await Games.insertAsync({ started: true, min_player: 1 });
-    await Players.insertAsync({ gameId, userId: 'a', name: 'ann' });
-    await Players.insertAsync({ gameId, userId: 'b', name: 'bob' });
+  it('removes a game with its rows when every player has gone', async () => {
+    await user('a', { online: false });
+    await user('b', { online: false });
+    const game = await insertGame();
+    for (const userId of ['a', 'b']) {
+      const player = await insertPlayer(game._id, { userId, name: userId });
+      await insertCards(player._id, game._id, { userId, handCards: [1, 2] });
+    }
+    await insertDeck(game._id);
+    await Chat.insertAsync({ gameId: game._id, message: 'Game started', submitted: Date.now() });
 
     await runWithRecheck(ABANDONED);
 
-    expect(await Games.findOneAsync(gameId)).toMatchObject({ winner: 'ann', winnerUserId: 'a' });
+    expect(await Games.findOneAsync(game._id)).toBeUndefined();
+    for (const rows of [Players, Cards, Decks, Chat]) {
+      expect(await rows.find({ gameId: game._id }).countAsync()).toBe(0);
+    }
+    // A game nobody won moves neither list.
+    expect(await Highscores.find().countAsync()).toBe(0);
   });
+
+  // Neither the seats nor the board's minimum hand out a win: the one left plays on.
+  it.each([1, 2])(
+    'lets the last player still connected play on, with no winner (board minimum %i)',
+    async (min_player) => {
+      await user('a', { online: true, name: 'ann' });
+      await user('b', { online: false, name: 'bob' });
+      const game = await insertGame({ min_player });
+      await insertPlayer(game._id, { userId: 'a', name: 'ann' });
+      await insertPlayer(game._id, { userId: 'b', name: 'bob' });
+
+      await runWithRecheck(ABANDONED);
+
+      const gameDoc = await Games.findOneAsync(game._id);
+      expect(gameDoc.gamePhase).toBe(GameState.PHASE.PROGRAM);
+      expect(gameDoc.winner).toBeUndefined();
+      expect(gameDoc.winnerUserId).toBeUndefined();
+      expect((await Players.find({ gameId: game._id }).fetchAsync()).map((p) => p.name)).toEqual([
+        'ann',
+      ]);
+      expect(await Highscores.find().countAsync()).toBe(0);
+    }
+  );
 
   it.each([1, 2])('lets a solo game continue (board minimum %i)', async (min_player) => {
     await user('a', { online: true });
-    const gameId = await Games.insertAsync({ started: true, min_player });
-    await Players.insertAsync({ gameId, userId: 'a', name: 'ann' });
+    const game = await insertGame({ min_player });
+    await insertPlayer(game._id, { userId: 'a', name: 'ann' });
 
     await runWithRecheck(ABANDONED);
 
-    expect((await Games.findOneAsync(gameId)).winner).toBeUndefined();
+    expect(await Games.findOneAsync(game._id)).toEqual(game);
+    expect(await Players.find({ gameId: game._id }).countAsync()).toBe(1);
   });
 
-  it('ignores a game that already has a winner', async () => {
-    await user('a', { online: false });
-    const gameId = await Games.insertAsync({ started: true, min_player: 2, winner: 'ann' });
-    await Players.insertAsync({ gameId, userId: 'a', name: 'ann' });
-
-    await runWithRecheck(ABANDONED);
-
-    expect((await Games.findOneAsync(gameId)).gamePhase).toBeUndefined();
-  });
-
-  // Characterization: the announcement says the player left, but the job only posts the
-  // chat line — the Players document stays. They are counted as offline again on every
-  // subsequent run, so the message repeats once a minute until the game ends. Two players
-  // stay online here, so this run does not end it.
-  it('announces a disconnected player without removing them', async () => {
+  it('keeps a player who reconnects during the recheck window', async () => {
     await user('a', { online: true });
     await user('b', { online: false });
-    await user('c', { online: true });
-    const gameId = await Games.insertAsync({ started: true, min_player: 1 });
-    await Players.insertAsync({ gameId, userId: 'b', name: 'bob' });
-    await Players.insertAsync({ gameId, userId: 'a', name: 'ann' });
-    await Players.insertAsync({ gameId, userId: 'c', name: 'cat' });
+    const game = await insertGame();
+    await insertPlayer(game._id, { userId: 'a', name: 'ann' });
+    await insertPlayer(game._id, { userId: 'b', name: 'bob' });
+
+    await runWithRecheck(ABANDONED, () =>
+      Meteor.users.updateAsync('b', { $set: { 'status.online': true } })
+    );
+
+    expect(await Players.find({ gameId: game._id }).countAsync()).toBe(2);
+    expect(await Chat.find({ gameId: game._id }).countAsync()).toBe(0);
+  });
+
+  it('ignores a game that is over: its players keep their rows', async () => {
+    await user('a', { online: false });
+    const game = await insertGame({ gamePhase: GameState.PHASE.ENDED, winner: 'ann' });
+    await insertPlayer(game._id, { userId: 'a', name: 'ann' });
 
     await runWithRecheck(ABANDONED);
 
-    const chat = await Chat.find({ gameId }).fetchAsync();
+    expect(await Games.findOneAsync(game._id)).toEqual(game);
+    expect(await Players.find({ gameId: game._id }).countAsync()).toBe(1);
+  });
+
+  // The chat line used to be the job's only act: the row stayed, and the line repeated
+  // once a minute until the game ended. Now it is true.
+  it('removes a disconnected player, with their cards back in the deck', async () => {
+    await user('a', { online: true });
+    await user('b', { online: false, name: 'bob' });
+    await user('c', { online: true });
+    const game = await insertGame();
+    await insertPlayer(game._id, { userId: 'a', name: 'ann' });
+    const bob = await insertPlayer(game._id, { userId: 'b', name: 'bob' });
+    await insertPlayer(game._id, { userId: 'c', name: 'cat' });
+    await insertCards(bob._id, game._id, {
+      userId: 'b',
+      handCards: [11, 12],
+      chosenCards: [20, -1, -1, -1, -1],
+    });
+    await insertDeck(game._id, { cards: [1] });
+
+    await runWithRecheck(ABANDONED);
+
+    const chat = await Chat.find({ gameId: game._id }).fetchAsync();
     expect(chat.map((c) => c.message)).toEqual(['bob disconnected and left the game']);
-    expect(await Players.find({ gameId }).countAsync()).toBe(3);
-    expect((await Games.findOneAsync(gameId)).winner).toBeUndefined();
+    expect(await Players.findOneAsync(bob._id)).toBeUndefined();
+    expect(await Cards.find({ gameId: game._id, userId: 'b' }).countAsync()).toBe(0);
+    const deck = await Decks.findOneAsync({ gameId: game._id });
+    expect([...deck.cards].sort((x, y) => x - y)).toEqual([1, 11, 12, 20]);
+    expect(await Players.find({ gameId: game._id }).countAsync()).toBe(2);
+    expect((await Games.findOneAsync(game._id)).winner).toBeUndefined();
   });
 
   it('marks users inactive for more than thirty minutes as offline', async () => {

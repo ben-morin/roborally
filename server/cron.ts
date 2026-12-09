@@ -6,8 +6,10 @@ import { autoSubmitIfTimedOut, forceSubmitStragglersAsync } from '../both/cardlo
 import { clockSeconds, ROUND_SECONDS } from '../both/clock.ts';
 import { GameLogic } from '../both/gamelogic.ts';
 import { GameState } from '../both/gamestate.ts';
-import { Games, type Game } from '../collections/games.ts';
-import { Players, type Player } from '../collections/players.ts';
+import { removePlayerAsync } from '../both/methods/games.ts';
+import { getUsername } from '../both/permissions.ts';
+import { Games, MAX_RESUME_ATTEMPTS, type Game } from '../collections/games.ts';
+import { Players } from '../collections/players.ts';
 import { bootedAtMs } from './boot.ts';
 import { buildHighscores } from './highscores.ts';
 import { resumeStalledTurnsAsync } from './resume.ts';
@@ -19,8 +21,7 @@ export function startCron() {
 // mizzao:user-status marks every user offline in its own startup hook, and clients take
 // a few seconds to reconnect — after a long outage, up to five minutes of DDP back-off.
 // Until they do, every live game looks abandoned; `Clean up abandoned games` sits out this
-// grace from `bootedAtMs()` so a restart cannot end a game as "Nobody" or hand it to the
-// first player back.
+// grace from `bootedAtMs()` so a restart cannot take every player out of every game.
 //
 // `Meteor.settings.BOOT_GRACE_SEC` overrides the five minutes — in seconds, because the
 // value is written by hand and nobody should have to count zeroes to set ten seconds. It is
@@ -156,43 +157,42 @@ SyncedCron.add({
       );
       return;
     }
-    const liveGames = await Games.find({ started: true, winner: { $exists: false } }).fetchAsync();
+    // A player gone is a player who left: the same removal, in the same phase, where no
+    // segment is live under it. A game in any other phase waits for the next tick. Known
+    // limit: offline past the recheck at one tick is gone for good, however many seats.
+    const liveGames = (
+      await Games.find({ started: true, winner: { $exists: false } }).fetchAsync()
+    ).filter(removable);
     for (const game of liveGames) {
       const players = await Players.find({ gameId: game._id }).fetchAsync();
-      const numPlayers = players.length;
-      let playersOnline = 0;
-      let lastManStanding: Player | null = null;
+      // The rechecks wait together; the removals go one at a time, since each reads the
+      // deck, the seats and the game the one before it wrote.
+      const gone = await Promise.all(players.map((player) => goneAccountAsync(player.userId)));
+      const online = gone.filter((account) => account === null).length;
+      console.log(`Game ${game._id}: ${online} of ${players.length} players online.`);
+      // Outside the program phase only a parked game gets here, and it goes whole: its
+      // players cannot leave it, and one still online can wait for an admin's end.
+      if (game.gamePhase !== GameState.PHASE.PROGRAM && online > 0) continue;
 
-      await Promise.all(
-        players.map(async (player) => {
-          const user = await Meteor.users.findOneAsync(player.userId);
-          // `status!` for the same reason as the unstarted-game job above: holding a
-          // Players row means this account has logged in at least once.
-          if (user && !user.status!.online) {
-            await delay(5000);
-            const userRecheck = await Meteor.users.findOneAsync(player.userId);
-            if (userRecheck && !userRecheck.status!.online) {
-              await player.chatAsync(`disconnected and left the game`);
-            } else {
-              lastManStanding = player;
-              playersOnline++;
-            }
-          } else {
-            lastManStanding = player;
-            playersOnline++;
-          }
-        })
-      );
-
-      console.log(`Game ${game._id}: ${playersOnline} of ${numPlayers} players online.`);
-
-      if (playersOnline === 0) {
-        await endGame(game._id, null);
-      } else if (playersOnline === 1 && numPlayers > 1) {
-        // By seats, not by the board's minimum: every board starts with one player, and a
-        // solo game has nobody to lose to.
-        // Only rebuild when the game really ended: a lost claim wrote no winner.
-        if (await endGame(game._id, lastManStanding)) await buildHighscores();
+      for (const [i, account] of gone.entries()) {
+        if (!account) continue;
+        // The removal before can have driven the turn on, or ended and removed the game.
+        const live = await Games.findOneAsync(game._id);
+        if (!live || !removable(live)) break;
+        // Gone already if they left on their own during the recheck.
+        const player = await Players.findOneAsync(players[i]._id);
+        if (!player) continue;
+        try {
+          await removePlayerAsync(
+            live,
+            player,
+            `${getUsername(account)} disconnected and left the game`
+          );
+        } catch (err) {
+          // The game kept moving while it was being ended; the other games go on.
+          console.error(`Could not remove a player from game ${game._id}`, err);
+          break;
+        }
       }
     }
 
@@ -207,35 +207,26 @@ SyncedCron.add({
   },
 });
 
+// The program phase, or a parked game in any phase: the sweep and the board nudge both skip
+// a game at the replay cap, so no driver is live under a removal from it.
+function removable(game: Game) {
+  return (
+    game.gamePhase === GameState.PHASE.PROGRAM || (game.resumeAttempts ?? 0) >= MAX_RESUME_ATTEMPTS
+  );
+}
+
 async function delay(ms: number) {
   return new Promise((resolve) => Meteor.setTimeout(resolve, ms));
 }
 
-// `player` is the last one standing, or null when nobody was left.
-//
-// `endAsync` takes the claim, and this job is where that was learned: the stalled-turn
-// sweep will happily replay a segment for a game nobody is online for, and a PLAY replay
-// runs ~30 s while this job ticks every minute — so a driver is often still inside the
-// turn when this runs. As a plain update
-// this left `step` alone, the driver's next claim still matched, and it wrote the game back
-// to a live phase: ENDED and live at once, and never looked at again, because the query
-// above filters on a missing `winner`.
-//
-// The game is re-read rather than passed in, because the caller's copy predates the
-// five-second offline recheck and a stale `step` would lose a claim that should win.
-// Returns whether the game was actually ended.
-async function endGame(gameId: string, player: Player | null) {
-  const game = await Games.findOneAsync(gameId);
-  if (!game) return false;
-
-  const ended = await game.endAsync(player);
-
-  if (ended) {
-    console.log(`Ending abandoned game: ${gameId}`);
-  } else {
-    // Something moved the game between the read and the write. Leave it — this job runs
-    // every minute and an abandoned game is still abandoned on the next tick.
-    console.log(`Game ${gameId} moved while being ended; leaving it for the next tick`);
-  }
-  return ended;
+// The account of a player offline now and still offline five seconds later; null for one
+// online, back within the five seconds, or with no account at all.
+async function goneAccountAsync(userId: string) {
+  const user = await Meteor.users.findOneAsync(userId);
+  // `status!` for the same reason as the unstarted-game job above: holding a Players row
+  // means this account has logged in at least once.
+  if (!user || user.status!.online) return null;
+  await delay(5000);
+  const recheck = await Meteor.users.findOneAsync(userId);
+  return recheck && !recheck.status!.online ? recheck : null;
 }

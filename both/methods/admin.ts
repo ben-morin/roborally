@@ -317,7 +317,7 @@ export const adminEndGame = createMethod({
         throw new Meteor.Error(409, 'This game is already over.');
       }
       // Nobody wins: picking a winner is a judgment this screen cannot make.
-      if (await game.endAsync(null)) {
+      if (await game.endAsync()) {
         await game.chatAsync('An admin ended the game.');
         console.log(`Admin ${getUsername(admin)} ended game ${gameId}`);
         return;
