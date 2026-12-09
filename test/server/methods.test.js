@@ -25,7 +25,11 @@ import { Chat } from '../../collections/chat.ts';
 import { Decks } from '../../collections/deck.ts';
 import { Game, Games } from '../../collections/games.ts';
 import { Highscores } from '../../collections/highscores.ts';
-import { JoinRequests } from '../../collections/joinRequests.ts';
+import {
+  JOIN_REQUEST_STATUS,
+  JoinRequests,
+  joinRequestId,
+} from '../../collections/joinRequests.ts';
 import { Players } from '../../collections/players.ts';
 
 const call = (name, ...args) => Meteor.callAsync(name, ...args);
@@ -54,7 +58,9 @@ describe('method registration', () => {
       'adminSendVerificationEmail',
       'adminSetPassword',
       'adminUpdateUser',
+      'answerJoinRequest',
       'cancelGame',
+      'cancelJoinRequest',
       'createGame',
       'deselectAllCards',
       'deselectCard',
@@ -63,6 +69,7 @@ describe('method registration', () => {
       'joinGame',
       'leaveGame',
       'playCards',
+      'requestJoin',
       'resendVerificationEmail',
       'selectBoard',
       'selectCard',
@@ -1198,6 +1205,589 @@ describe('startGame', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+// A seat in a started game: a guest asks, the owner answers, the robot enters at the deal.
+describe('join requests', () => {
+  const { PENDING, APPROVED, DENIED, DISMISSED } = JOIN_REQUEST_STATUS;
+  const ALREADY_ASKED = 'You already asked to join this game.';
+  const NOT_WAITING = 'That request is not waiting for an answer.';
+
+  const as = (name) => loginAs({ _id: name, profile: { name } });
+
+  // A started game on `default` that olga owns and sits in on robot 0, with an 84-card deck.
+  // The caller is olga.
+  async function ownedGame(overrides = {}) {
+    await as('olga');
+    const game = await insertGame({ userId: 'olga', author: 'olga', deckSize: 84, ...overrides });
+    await insertPlayer(game._id, { userId: 'olga', name: 'olga', robotId: '0' });
+    return game;
+  }
+
+  async function seat(gameId, name, robotId) {
+    await as(name);
+    return insertPlayer(gameId, { userId: name, name, robotId });
+  }
+
+  // Written as the methods write it, for a request the test does not walk through them.
+  const insertRequest = (gameId, userId, status = PENDING) =>
+    JoinRequests.insertAsync({
+      _id: joinRequestId(gameId, userId),
+      gameId,
+      userId,
+      name: userId,
+      status,
+      askedAt: 1,
+      answeredAt: status === PENDING ? null : 2,
+    });
+
+  const requestOf = (gameId, userId) => JoinRequests.findOneAsync(joinRequestId(gameId, userId));
+
+  const answer = (gameId, userId, approve, stopRequests = false) =>
+    call('answerJoinRequest', { gameId, userId, approve, stopRequests });
+
+  describe('requestJoin', () => {
+    it('refuses an anonymous caller and an unknown game', async () => {
+      logout();
+      await expect(call('requestJoin', { gameId: 'nope' })).rejects.toMatchObject({ error: 401 });
+      await as('gus');
+      await expect(call('requestJoin', { gameId: 'nope' })).rejects.toMatchObject({ error: 404 });
+    });
+
+    it('refuses a game that has not started, and one that is over', async () => {
+      const lobby = await ownedGame({ started: false, gamePhase: GameState.PHASE.IDLE });
+      const over = await ownedGame({ gamePhase: GameState.PHASE.ENDED, winner: 'olga' });
+      await as('gus');
+
+      await expect(call('requestJoin', { gameId: lobby._id })).rejects.toMatchObject({
+        error: 409,
+        reason: 'Game has not started.',
+      });
+      await expect(call('requestJoin', { gameId: over._id })).rejects.toMatchObject({
+        error: 409,
+        reason: 'Game is over.',
+      });
+      expect(await JoinRequests.find().countAsync()).toBe(0);
+    });
+
+    // `game.board()` throws on a name the catalog no longer has.
+    it('refuses a board the catalog lost, before anything builds it', async () => {
+      const game = await ownedGame({ boardName: 'gone_board' });
+      await as('gus');
+
+      await expect(call('requestJoin', { gameId: game._id })).rejects.toMatchObject({
+        error: 409,
+        reason: 'Board not available',
+      });
+    });
+
+    it('refuses a caller who has a seat', async () => {
+      const game = await ownedGame();
+
+      await expect(call('requestJoin', { gameId: game._id })).rejects.toMatchObject({
+        error: 403,
+        reason: 'You already have a seat in this game.',
+      });
+      expect(await JoinRequests.find().countAsync()).toBe(0);
+    });
+
+    it.each([PENDING, APPROVED, DENIED, DISMISSED])(
+      'refuses a caller who has a request already (%s)',
+      async (status) => {
+        const game = await ownedGame();
+        await insertRequest(game._id, 'gus', status);
+        await as('gus');
+
+        await expect(call('requestJoin', { gameId: game._id })).rejects.toMatchObject({
+          error: 409,
+          reason: ALREADY_ASKED,
+        });
+        expect((await requestOf(game._id, 'gus')).status).toBe(status);
+        expect(await messages(game._id)).toEqual([]);
+      }
+    );
+
+    // A second tab asking in the same instant reads no row, as the first has not written
+    // yet; the fixed `_id` is what refuses it.
+    it('refuses a second request that slipped past the read, through the fixed _id', async () => {
+      const game = await ownedGame();
+      await as('gus');
+      await call('requestJoin', { gameId: game._id });
+      vi.spyOn(JoinRequests, 'findOneAsync').mockResolvedValueOnce(undefined);
+
+      await expect(call('requestJoin', { gameId: game._id })).rejects.toMatchObject({
+        error: 409,
+        reason: ALREADY_ASKED,
+      });
+      expect(await JoinRequests.find({ gameId: game._id }).countAsync()).toBe(1);
+      expect(await messages(game._id)).toEqual(['gus asked to join']);
+    });
+
+    it('lets any other failure of the insert through as it is', async () => {
+      const game = await ownedGame();
+      await as('gus');
+      const failure = new Error('connection lost');
+      vi.spyOn(JoinRequests, 'insertAsync').mockRejectedValueOnce(failure);
+
+      await expect(call('requestJoin', { gameId: game._id })).rejects.toBe(failure);
+      expect(await messages(game._id)).toEqual([]);
+    });
+
+    it('refuses a game closed to requests', async () => {
+      const game = await ownedGame({ joinRequestsClosed: true });
+      await as('gus');
+
+      await expect(call('requestJoin', { gameId: game._id })).rejects.toMatchObject({
+        error: 409,
+        reason: 'Join requests are disabled.',
+      });
+    });
+
+    it('refuses a full game', async () => {
+      const game = await ownedGame({ max_player: 2 });
+      await seat(game._id, 'bob', '1');
+      await as('gus');
+
+      await expect(call('requestJoin', { gameId: game._id })).rejects.toMatchObject({
+        error: 403,
+        reason: 'Game is full.',
+      });
+    });
+
+    it('counts an approved request as a seat', async () => {
+      const game = await ownedGame({ max_player: 3 });
+      await seat(game._id, 'bob', '1');
+      await insertRequest(game._id, 'cat', APPROVED);
+      await as('gus');
+
+      await expect(call('requestJoin', { gameId: game._id })).rejects.toMatchObject({
+        error: 403,
+        reason: 'Game is full.',
+      });
+    });
+
+    // No selectable board seats more than eight, so the deck's term binds only on this one.
+    it('seats no more than nine on an 84-card deck', async () => {
+      const game = await ownedGame({ boardName: 'crowd_chess', max_player: 12 });
+      expect(BoardBox.getBoard('crowd_chess').startpoints).toHaveLength(12);
+      for (let i = 1; i < 9; i++) await seat(game._id, `p${i}`, String(i));
+      await as('gus');
+
+      await expect(call('requestJoin', { gameId: game._id })).rejects.toMatchObject({
+        error: 403,
+        reason: 'Game is full.',
+      });
+
+      await Games.updateAsync(game._id, { $set: { deckSize: 126 } });
+      await call('requestJoin', { gameId: game._id });
+      expect((await requestOf(game._id, 'gus')).status).toBe(PENDING);
+    });
+
+    it('lets no more guests wait than there are free seats', async () => {
+      const game = await ownedGame({ max_player: 3 });
+      for (const guest of ['ann', 'ben']) {
+        await as(guest);
+        await call('requestJoin', { gameId: game._id });
+      }
+
+      await as('cat');
+      await expect(call('requestJoin', { gameId: game._id })).rejects.toMatchObject({
+        error: 403,
+        reason: 'Every free seat has a request.',
+      });
+
+      // A denial frees its place for another guest.
+      await as('olga');
+      await answer(game._id, 'ann', false);
+      await as('cat');
+      await call('requestJoin', { gameId: game._id });
+
+      // So does a withdrawal.
+      await as('dan');
+      await expect(call('requestJoin', { gameId: game._id })).rejects.toMatchObject({
+        error: 403,
+      });
+      await as('ben');
+      await call('cancelJoinRequest', { gameId: game._id });
+      await as('dan');
+      await call('requestJoin', { gameId: game._id });
+
+      const pending = await JoinRequests.find({ gameId: game._id, status: PENDING }).fetchAsync();
+      expect(pending.map((r) => r.userId)).toEqual(['cat', 'dan']);
+    });
+
+    // Nobody could answer.
+    it('refuses while the owner is offline', async () => {
+      const game = await ownedGame();
+      await Meteor.users.updateAsync('olga', { $set: { 'status.online': false } });
+      await as('gus');
+
+      await expect(call('requestJoin', { gameId: game._id })).rejects.toMatchObject({
+        error: 409,
+        reason: 'The game owner is offline.',
+      });
+      expect(await JoinRequests.find().countAsync()).toBe(0);
+    });
+
+    it.each([GameState.PHASE.PROGRAM, GameState.PHASE.PLAY, GameState.PHASE.RESPAWN])(
+      'writes a pending request and says so in the chat (%s)',
+      async (gamePhase) => {
+        const game = await ownedGame({ gamePhase });
+        await as('gus');
+
+        await call('requestJoin', { gameId: game._id });
+
+        const row = await requestOf(game._id, 'gus');
+        expect(row).toEqual({
+          _id: `${game._id}:gus`,
+          gameId: game._id,
+          userId: 'gus',
+          name: 'gus',
+          status: PENDING,
+          askedAt: expect.any(Number),
+          answeredAt: null,
+        });
+        expect(await messages(game._id)).toEqual(['gus asked to join']);
+        // A request changes nothing in the turn.
+        expect(await Games.findOneAsync(game._id)).toEqual(game);
+      }
+    );
+  });
+
+  describe('cancelJoinRequest', () => {
+    it('refuses an anonymous caller and an unknown game', async () => {
+      logout();
+      await expect(call('cancelJoinRequest', { gameId: 'nope' })).rejects.toMatchObject({
+        error: 401,
+      });
+      await as('gus');
+      await expect(call('cancelJoinRequest', { gameId: 'nope' })).rejects.toMatchObject({
+        error: 404,
+      });
+    });
+
+    it.each([PENDING, APPROVED])('withdraws a %s request, with a chat line', async (status) => {
+      const game = await ownedGame();
+      await insertRequest(game._id, 'gus', status);
+      await as('gus');
+
+      await call('cancelJoinRequest', { gameId: game._id });
+
+      expect(await requestOf(game._id, 'gus')).toBeUndefined();
+      expect(await messages(game._id)).toEqual(['gus withdrew the request to join']);
+    });
+
+    // Removing it would let the guest ask again.
+    it.each([DENIED, DISMISSED])('never removes a %s row', async (status) => {
+      const game = await ownedGame();
+      await insertRequest(game._id, 'gus', status);
+      await as('gus');
+
+      await expect(call('cancelJoinRequest', { gameId: game._id })).rejects.toMatchObject({
+        error: 404,
+      });
+      expect((await requestOf(game._id, 'gus')).status).toBe(status);
+      expect(await messages(game._id)).toEqual([]);
+    });
+
+    // No rate limit, so a chat line per call would be a way to flood the room.
+    it('answers 404 with no chat line when there is nothing to withdraw', async () => {
+      const game = await ownedGame();
+      await as('gus');
+
+      await expect(call('cancelJoinRequest', { gameId: game._id })).rejects.toMatchObject({
+        error: 404,
+        reason: 'No request to withdraw.',
+      });
+      expect(await messages(game._id)).toEqual([]);
+    });
+
+    it('refuses a caller who has a seat already', async () => {
+      const game = await ownedGame();
+      await insertRequest(game._id, 'gus', APPROVED);
+      await seat(game._id, 'gus', '1');
+
+      await expect(call('cancelJoinRequest', { gameId: game._id })).rejects.toMatchObject({
+        error: 403,
+      });
+      expect((await requestOf(game._id, 'gus')).status).toBe(APPROVED);
+      expect(await messages(game._id)).toEqual([]);
+    });
+  });
+
+  describe('answerJoinRequest', () => {
+    it('refuses an anonymous caller and an unknown game', async () => {
+      logout();
+      await expect(answer('nope', 'gus', true)).rejects.toMatchObject({ error: 401 });
+      await as('olga');
+      await expect(answer('nope', 'gus', true)).rejects.toMatchObject({ error: 404 });
+    });
+
+    it('refuses anybody but the owner', async () => {
+      const game = await ownedGame();
+      await insertRequest(game._id, 'gus');
+      await seat(game._id, 'bob', '1');
+
+      await expect(answer(game._id, 'gus', true)).rejects.toMatchObject({
+        error: 403,
+        reason: 'Only the owner can answer a join request.',
+      });
+      expect((await requestOf(game._id, 'gus')).status).toBe(PENDING);
+    });
+
+    it('refuses a game that has not started, one that is over, and a board the catalog lost', async () => {
+      const cases = [
+        [{ started: false, gamePhase: GameState.PHASE.IDLE }, 'Game has not started.'],
+        [{ gamePhase: GameState.PHASE.ENDED, winner: 'Nobody' }, 'Game is over.'],
+        [{ boardName: 'gone_board' }, 'Board not available'],
+      ];
+      for (const [overrides, reason] of cases) {
+        const game = await ownedGame(overrides);
+        await insertRequest(game._id, 'gus');
+
+        await expect(answer(game._id, 'gus', true)).rejects.toMatchObject({ error: 409, reason });
+        expect((await requestOf(game._id, 'gus')).status).toBe(PENDING);
+      }
+    });
+
+    it.each([APPROVED, DENIED, DISMISSED, 'no'])(
+      'refuses a request that is not waiting (%s)',
+      async (status) => {
+        const game = await ownedGame();
+        if (status !== 'no') await insertRequest(game._id, 'gus', status);
+
+        await expect(answer(game._id, 'gus', false)).rejects.toMatchObject({
+          error: 409,
+          reason: NOT_WAITING,
+        });
+        expect(await messages(game._id)).toEqual([]);
+      }
+    );
+
+    it('approves: the status, the time and a chat line', async () => {
+      const game = await ownedGame();
+      await insertRequest(game._id, 'gus');
+
+      await answer(game._id, 'gus', true);
+
+      expect(await requestOf(game._id, 'gus')).toMatchObject({
+        status: APPROVED,
+        answeredAt: expect.any(Number),
+      });
+      expect(await messages(game._id)).toEqual(['olga approved gus — joins at the next deal']);
+      // Nobody is seated before the deal.
+      expect(await Players.find({ gameId: game._id }).countAsync()).toBe(1);
+    });
+
+    it('denies without a word, and the denied guest cannot ask again', async () => {
+      const game = await ownedGame();
+      await as('gus');
+      await call('requestJoin', { gameId: game._id });
+      await as('olga');
+
+      await answer(game._id, 'gus', false);
+
+      expect(await requestOf(game._id, 'gus')).toMatchObject({
+        status: DENIED,
+        answeredAt: expect.any(Number),
+      });
+      await as('gus');
+      await expect(call('requestJoin', { gameId: game._id })).rejects.toMatchObject({
+        error: 409,
+        reason: ALREADY_ASKED,
+      });
+      expect(await messages(game._id)).toEqual(['gus asked to join']);
+    });
+
+    // Unreachable through the request limit but for two answers in the same instant.
+    it('refuses an approval past the seat limit', async () => {
+      const game = await ownedGame({ max_player: 3 });
+      await insertRequest(game._id, 'cat', APPROVED);
+      await insertRequest(game._id, 'gus');
+      await insertRequest(game._id, 'dan');
+
+      await answer(game._id, 'gus', true);
+      await expect(answer(game._id, 'dan', true)).rejects.toMatchObject({
+        error: 403,
+        reason: 'Game is full.',
+      });
+      expect((await requestOf(game._id, 'dan')).status).toBe(PENDING);
+      // A denial needs no seat.
+      await answer(game._id, 'dan', false);
+      expect((await requestOf(game._id, 'dan')).status).toBe(DENIED);
+    });
+
+    // The second answer read the row before the first one wrote it.
+    it('writes once for a double click', async () => {
+      const game = await ownedGame();
+      await insertRequest(game._id, 'gus');
+      const stale = await requestOf(game._id, 'gus');
+      await answer(game._id, 'gus', true);
+      const first = await requestOf(game._id, 'gus');
+      vi.spyOn(JoinRequests, 'findOneAsync').mockResolvedValueOnce(stale);
+
+      await answer(game._id, 'gus', false, true);
+
+      expect(await requestOf(game._id, 'gus')).toEqual(first);
+      expect(await messages(game._id)).toEqual(['olga approved gus — joins at the next deal']);
+      expect((await Games.findOneAsync(game._id)).joinRequestsClosed).toBeUndefined();
+    });
+
+    describe('the switch that stops requests', () => {
+      it('waits while another request is still waiting', async () => {
+        const game = await ownedGame();
+        await insertRequest(game._id, 'gus');
+        await insertRequest(game._id, 'dan');
+
+        await answer(game._id, 'gus', true, true);
+
+        expect((await Games.findOneAsync(game._id)).joinRequestsClosed).toBeUndefined();
+        expect(await messages(game._id)).not.toContain('olga disabled join requests');
+
+        await answer(game._id, 'dan', false, true);
+        expect((await Games.findOneAsync(game._id)).joinRequestsClosed).toBe(true);
+      });
+
+      it.each([true, false])(
+        'closes the game with the last answer (approve: %s), and nobody can ask after',
+        async (approve) => {
+          const game = await ownedGame();
+          await insertRequest(game._id, 'gus');
+
+          await answer(game._id, 'gus', approve, true);
+
+          const gameDoc = await Games.findOneAsync(game._id);
+          expect(gameDoc.joinRequestsClosed).toBe(true);
+          // Not a claim: the turn never reads the field.
+          expect(gameDoc.step).toBe(game.step);
+          expect(await messages(game._id)).toContain('olga disabled join requests');
+
+          await as('dan');
+          await expect(call('requestJoin', { gameId: game._id })).rejects.toMatchObject({
+            error: 409,
+            reason: 'Join requests are disabled.',
+          });
+        }
+      );
+
+      it('never closes the game while it is off', async () => {
+        const game = await ownedGame();
+        await insertRequest(game._id, 'gus');
+
+        await answer(game._id, 'gus', true, false);
+
+        expect((await Games.findOneAsync(game._id)).joinRequestsClosed).toBeUndefined();
+        expect(await messages(game._id)).toEqual(['olga approved gus — joins at the next deal']);
+      });
+    });
+  });
+});
+
+// An owner gone from a started game hands it on, so somebody at the table can still answer a
+// request. The abandoned-game job's removal does the same: see test/server/cron.test.js.
+describe('the owner hands a started game on', () => {
+  const as = (name) => loginAs({ _id: name, profile: { name } });
+
+  // olga owns it on robot 0; bob holds robot 2 and cat robot 1. The caller is olga.
+  async function threePlayerGame({ game: gameFields = {}, bob = {}, cat = {} } = {}) {
+    for (const name of ['bob', 'cat']) await as(name);
+    await as('olga');
+    const game = await insertGame({ userId: 'olga', author: 'olga', deckSize: 84, ...gameFields });
+    await insertPlayer(game._id, { userId: 'olga', name: 'olga', robotId: '0' });
+    await insertPlayer(game._id, { userId: 'bob', name: 'bob', robotId: '2', ...bob });
+    await insertPlayer(game._id, { userId: 'cat', name: 'cat', robotId: '1', ...cat });
+    return game;
+  }
+
+  it('to the living player with the lowest robot, and only that one answers requests', async () => {
+    const game = await threePlayerGame();
+
+    await call('leaveGame', { gameId: game._id });
+
+    expect(await Games.findOneAsync(game._id)).toMatchObject({ userId: 'cat', author: 'cat' });
+    expect(await messages(game._id)).toEqual(['olga left the game', 'cat is now the game owner']);
+
+    await JoinRequests.insertAsync({
+      _id: joinRequestId(game._id, 'gus'),
+      gameId: game._id,
+      userId: 'gus',
+      name: 'gus',
+      status: JOIN_REQUEST_STATUS.PENDING,
+      askedAt: 1,
+      answeredAt: null,
+    });
+    const answer = { gameId: game._id, userId: 'gus', approve: true, stopRequests: false };
+    await expect(call('answerJoinRequest', answer)).rejects.toMatchObject({ error: 403 });
+    await as('cat');
+    await call('answerJoinRequest', answer);
+    expect((await JoinRequests.findOneAsync(joinRequestId(game._id, 'gus'))).status).toBe(
+      JOIN_REQUEST_STATUS.APPROVED
+    );
+  });
+
+  it('passing over a player out of lives', async () => {
+    const game = await threePlayerGame({ cat: { lives: 0 } });
+
+    await call('leaveGame', { gameId: game._id });
+
+    expect((await Games.findOneAsync(game._id)).userId).toBe('bob');
+  });
+
+  it('to the lowest robot of all when nobody left is living', async () => {
+    vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue();
+    const game = await threePlayerGame({ bob: { lives: 0 }, cat: { lives: 0 } });
+
+    await call('leaveGame', { gameId: game._id });
+
+    expect((await Games.findOneAsync(game._id)).userId).toBe('cat');
+  });
+
+  // As strings, '10' would come before '9'.
+  it('comparing robot numbers as numbers', async () => {
+    const game = await threePlayerGame({
+      game: { boardName: 'crowd_chess', max_player: 12 },
+      bob: { robotId: '10' },
+      cat: { robotId: '9' },
+    });
+
+    await call('leaveGame', { gameId: game._id });
+
+    expect((await Games.findOneAsync(game._id)).userId).toBe('cat');
+  });
+
+  it('not when the last player leaves: the game goes', async () => {
+    await as('olga');
+    const game = await insertGame({ userId: 'olga', author: 'olga' });
+    await insertPlayer(game._id, { userId: 'olga', name: 'olga', robotId: '0' });
+    const updates = vi.spyOn(Games, 'updateAsync');
+
+    await call('leaveGame', { gameId: game._id });
+
+    expect(await Games.findOneAsync(game._id)).toBeUndefined();
+    expect(updates.mock.calls.filter(([, modifier]) => modifier.$set?.userId)).toEqual([]);
+  });
+
+  // The owner's way out of the lobby is Cancel game.
+  it('not from the lobby', async () => {
+    const game = await threePlayerGame({
+      game: { started: false, gamePhase: GameState.PHASE.IDLE },
+    });
+
+    await call('leaveGame', { gameId: game._id });
+
+    expect(await Games.findOneAsync(game._id)).toMatchObject({ userId: 'olga', author: 'olga' });
+    expect(await messages(game._id)).toEqual(['olga left the game']);
+  });
+
+  it('not when anybody else leaves', async () => {
+    const game = await threePlayerGame();
+    await as('bob');
+
+    await call('leaveGame', { gameId: game._id });
+
+    expect(await Games.findOneAsync(game._id)).toMatchObject({ userId: 'olga', author: 'olga' });
+    expect(await messages(game._id)).toEqual(['bob left the game']);
   });
 });
 

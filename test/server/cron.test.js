@@ -1305,6 +1305,30 @@ describe(ABANDONED, () => {
     expect((await Games.findOneAsync(game._id)).winner).toBeUndefined();
   });
 
+  // The same removal as a leave, so the same hand-on: the living player with the lowest robot.
+  it('hands the game of an owner gone for five minutes to the next player', async () => {
+    await user('a', { online: false, name: 'ann' });
+    await user('b', { online: true, name: 'bob' });
+    await user('c', { online: true, name: 'cy' });
+    const game = await insertGame({ userId: 'a', author: 'ann' });
+    await insertPlayer(game._id, { userId: 'a', name: 'ann', robotId: '0' });
+    await insertPlayer(game._id, { userId: 'b', name: 'bob', robotId: '2' });
+    await insertPlayer(game._id, { userId: 'c', name: 'cy', robotId: '1' });
+
+    await runCronJob(ABANDONED);
+    vi.setSystemTime(Date.now() + OFFLINE_GRACE_MS - 60_000);
+    await runCronJob(ABANDONED);
+    // Offline for less than five minutes, the owner is still the owner.
+    expect((await Games.findOneAsync(game._id)).userId).toBe('a');
+
+    vi.setSystemTime(Date.now() + 60_000);
+    await runCronJob(ABANDONED);
+
+    expect(await Games.findOneAsync(game._id)).toMatchObject({ userId: 'c', author: 'cy' });
+    const messages = (await Chat.find({ gameId: game._id }).fetchAsync()).map((c) => c.message);
+    expect(messages).toEqual(['ann disconnected and left the game', 'cy is now the game owner']);
+  });
+
   it('marks users inactive for more than thirty minutes as offline', async () => {
     const stale = new Date(Date.now() - 45 * 60 * 1000);
     const recent = new Date(Date.now() - 5 * 60 * 1000);

@@ -51,7 +51,7 @@ export const checkArgsWith =
   (args: unknown) =>
     checkArgs(args, schema);
 
-// Six methods and the three game publications all take nothing but a game id.
+// Ten methods and the four game publications all take nothing but a game id.
 export const gameIdOnly = { gameId: String };
 
 // The admin actions that need nothing but the account they act on.
@@ -65,6 +65,9 @@ export const schemas = {
   selectBoard: { boardName: String, gameId: String },
   setTimedRounds: { gameId: String, timedRounds: Boolean, roundSeconds: Number },
   startGame: gameIdOnly,
+  requestJoin: gameIdOnly,
+  cancelJoinRequest: gameIdOnly,
+  answerJoinRequest: { gameId: String, userId: String, approve: Boolean, stopRequests: Boolean },
   playCards: { gameId: String, programRound: Number },
   selectRespawnPosition: { gameId: String, x: Number, y: Number },
   selectRespawnDirection: { gameId: String, direction: Number },

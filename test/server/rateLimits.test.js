@@ -4,7 +4,7 @@
 // silently unlimits it), and how the buckets are keyed.
 //
 // The rules used to live in one server-side table that this test imported and read back,
-// so it could not disagree with them. They are now a `rateLimit:` line on six
+// so it could not disagree with them. They are now a `rateLimit:` line on seven
 // `createMethod` definitions in four files, so the numbers below are a literal instead:
 // this test is what stops one drifting where nothing else would notice.
 import { describe, expect, it } from 'vitest';
@@ -13,10 +13,10 @@ import { registeredRateLimits } from 'meteor/ddp-rate-limiter';
 import { registeredMethods } from '../setup.js';
 
 // Sized against what a player can legitimately do. `playCards` is once per turn plus the
-// occasional retry after a reconnect; `createGame`/`joinGame` are deliberate clicks;
-// `addMessage` is typing; `resendVerificationEmail` is one click by somebody whose mail
-// has not arrived; `updateProfile` is a rare save. Meteor rate-limits its own login and
-// account methods and leaves the rest to the app, so these six — the three that insert
+// occasional retry after a reconnect; `createGame`/`joinGame`/`requestJoin` are deliberate
+// clicks; `addMessage` is typing; `resendVerificationEmail` is one click by somebody whose
+// mail has not arrived; `updateProfile` is a rare save. Meteor rate-limits its own login and
+// account methods and leaves the rest to the app, so these seven — the four that insert
 // documents, the one that drives the phase machine, the one that sends mail and the one
 // that checks a password — are the ones a client could otherwise drive in a loop.
 const RATE_LIMITS = [
@@ -24,6 +24,7 @@ const RATE_LIMITS = [
   { name: 'createGame', requests: 3, intervalMs: 10000 },
   { name: 'joinGame', requests: 5, intervalMs: 10000 },
   { name: 'playCards', requests: 5, intervalMs: 5000 },
+  { name: 'requestJoin', requests: 5, intervalMs: 10000 },
   { name: 'resendVerificationEmail', requests: 2, intervalMs: 60000 },
   { name: 'updateProfile', requests: 5, intervalMs: 60000 },
 ];
@@ -50,6 +51,7 @@ describe('method rate limits', () => {
       'createGame',
       'joinGame',
       'playCards',
+      'requestJoin',
       'resendVerificationEmail',
       'updateProfile',
     ]);
@@ -66,7 +68,7 @@ describe('method rate limits', () => {
   // No two connections ever share a bucket. The limiter keys a bucket on the values of
   // every matcher field, and jam:method's rule matches on address, connection *and* user,
   // so the bucket is at least as fine as the per-connection rule this replaced. That
-  // fineness is the point: every one of these is reachable while logged out — four before
+  // fineness is the point: every one of these is reachable while logged out — six before
   // their login check throws and `resendVerificationEmail` by design — and a bucket keyed
   // on `userId` alone would file every logged-out caller into one shared bucket, a denial
   // of service against sign-up rather than a rate limit.

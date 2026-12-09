@@ -326,6 +326,36 @@ const schema = {
 
 export type PlayerDoc = Doc<typeof schema>;
 
+// The fields of a new seat, for `joinGameAsync` in the lobby and a seat taken after the start
+// alike, so the two cannot drift.
+export function newPlayerDoc(
+  gameId: string,
+  userId: string,
+  name: string,
+  boardName: string
+): Omit<PlayerDoc, '_id'> {
+  return {
+    gameId,
+    userId,
+    name,
+    // The dev-test board is meant for exercising death and elimination flows quickly,
+    // so seat players with two lives instead of the standard three: one respawn, then out.
+    lives: boardName === 'dev_test' ? 2 : 3,
+    damage: 0,
+    visited_checkpoints: 0,
+    needsRespawn: false,
+    powerState: GameLogic.ON,
+    optionalInstantPowerDown: false,
+    position: { x: -1, y: -1 },
+    chosenCardsCnt: 0,
+    optionCards: {},
+    cards: Array.from({ length: GameLogic.CARD_SLOTS }, () => CardLogic.EMPTY),
+    // Seeded, not left absent: a player is written back as a whole document a dozen
+    // times a turn, and the schema requires the key.
+    ablativeCoat: null,
+  };
+}
+
 // `Mongo.Collection` rather than the `Meteor.Collection` alias — see the note in
 // collections/chat.ts for why the alias silently ignores the schema.
 export const Players = new Mongo.Collection<PlayerDoc, Player>('players', {

@@ -32,6 +32,10 @@ const schema = {
 
 export type JoinRequestDoc = Doc<typeof schema>;
 
+export function joinRequestId(gameId: string, userId: string) {
+  return `${gameId}:${userId}`;
+}
+
 // `Mongo.Collection`, not the `Meteor.Collection` alias — see the note in
 // collections/chat.ts for why the alias silently ignores the schema. No `allow` block, as
 // `Games`: with no rule at all, Meteor refuses every write from the client.

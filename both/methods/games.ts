@@ -9,17 +9,23 @@ import { GameState } from '../gamestate.ts';
 import { getUsername } from '../permissions.ts';
 import type { Doc } from '../schemas/infer.ts';
 import { checkArgsWith, schemas } from '../schemas/methods.ts';
+import { freeSeats, openSeats, seatLimit } from '../seats.ts';
 import { Cards } from '../../collections/cards.ts';
 import { Chat } from '../../collections/chat.ts';
 import { Decks } from '../../collections/deck.ts';
 import { Games, type Game } from '../../collections/games.ts';
-import { Players, type Player } from '../../collections/players.ts';
+import {
+  JOIN_REQUEST_STATUS,
+  JoinRequests,
+  joinRequestId,
+} from '../../collections/joinRequests.ts';
+import { newPlayerDoc, Players, type Player } from '../../collections/players.ts';
 
 // The lobby and lifecycle surface: making a game, sitting down at one, leaving it,
-// cancelling it, choosing its board and its options, starting it, and the two halves of a
-// respawn.
+// cancelling it, choosing its board and its options, starting it, asking for a seat once it
+// has started and answering that, and the two halves of a respawn.
 //
-// All nine take the app-wide `serverOnly: true` from ./config.ts — no stub is registered
+// All twelve take the app-wide `serverOnly: true` from ./config.ts — no stub is registered
 // and no body runs in the browser. They live under `both/` anyway so the view modules can
 // import the functions instead of naming a method by string; the whole gain of jam:method
 // is that a typo is a build error rather than a 404 at click time.
@@ -50,27 +56,7 @@ export async function joinGameAsync(gameId: string, user: Meteor.User | null) {
     if ((await Players.find({ gameId }).countAsync()) >= game.max_player) {
       throw new Meteor.Error(403, 'Game is full.');
     }
-    // The dev-test board is meant for exercising death and elimination flows quickly,
-    // so seat players with two lives instead of the standard three: one respawn, then out.
-    const startingLives = game.boardName === 'dev_test' ? 2 : 3;
-    playerId = await Players.insertAsync({
-      gameId,
-      userId: user!._id,
-      name: author,
-      lives: startingLives,
-      damage: 0,
-      visited_checkpoints: 0,
-      needsRespawn: false,
-      powerState: GameLogic.ON,
-      optionalInstantPowerDown: false,
-      position: { x: -1, y: -1 },
-      chosenCardsCnt: 0,
-      optionCards: {},
-      cards: Array.from({ length: GameLogic.CARD_SLOTS }, () => CardLogic.EMPTY),
-      // Seeded, not left absent: a player is written back as a whole document a dozen
-      // times a turn, and the schema requires the key. See collections/players.ts.
-      ablativeCoat: null,
-    });
+    playerId = await Players.insertAsync(newPlayerDoc(gameId, user!._id, author, game.boardName));
     await Cards.insertAsync({
       gameId,
       playerId,
@@ -222,6 +208,8 @@ export async function removePlayerAsync(game: Game, player: Player, chatLine: st
     await game.removeWithChildrenAsync();
     return;
   }
+  // Here and not in leaveGame: the abandoned-game job removes an owner through this too.
+  if (player.userId === game.userId) await handOnAsync(game, player.userId);
   // Re-read for the phase and `step` of now: the claims below are conditional on them, and
   // the turn can have moved on, or a removal beside this one taken the game, since `game`.
   const live = await Games.findOneAsync(gameId);
@@ -251,6 +239,29 @@ async function endAfterLeaveAsync(gameId: string) {
     if (await live.endAsync()) return;
   }
   throw new Meteor.Error(409, 'The game moved while it was being ended. Try again.');
+}
+
+// `robotId` is a stringified index; a row with none sorts last.
+function robotNumber(player: Player) {
+  return player.robotId === undefined ? Infinity : Number(player.robotId);
+}
+
+// An owner gone from a started game that goes on hands it to the next player, so somebody
+// at the table can still answer a request: the living player with the lowest robot number,
+// or with nobody living, the lowest of all.
+async function handOnAsync(game: Game, formerOwnerId: string) {
+  const players = await Players.find({ gameId: game._id }).fetchAsync();
+  const living = players.filter((player) => player.lives > 0);
+  const [next] = (living.length ? living : players).sort((a, b) => robotNumber(a) - robotNumber(b));
+  // A removal beside this one took the last of them since the count.
+  if (!next) return;
+  // A plain `$set`, not a claim: the turn never reads either field, and `step` stays put.
+  // Selected on the owner it replaces, so two removals at once hand the game on once.
+  const handed = await Games.updateAsync(
+    { _id: game._id, userId: formerOwnerId },
+    { $set: { userId: next.userId, author: next.name } }
+  );
+  if (handed) await game.chatAsync(`${next.name} is now the game owner`);
 }
 
 // The owner's counterpart to leaveGame: the whole game goes, rows and all. It replaces a
@@ -397,6 +408,153 @@ export const startGame = createMethod({
       game.timedRounds ? `Game started — ${game.roundSeconds}-second rounds` : 'Game started'
     );
     await GameState.nextGamePhaseAsync(gameId);
+  },
+});
+
+// A seat in a started game goes through a request the owner answers, and the robot enters
+// at the next deal. Every refusal below is one the guest's panel and the owner's strip hide.
+function requireRunning(game: Game) {
+  if (!game.started) throw new Meteor.Error(409, 'Game has not started.');
+  if (game.gamePhase === GameState.PHASE.ENDED) throw new Meteor.Error(409, 'Game is over.');
+  // `game.board()` throws on a board the catalog lost, so this comes before anything reads it.
+  if (!BoardBox.hasBoard(game.boardName)) throw new Meteor.Error(409, 'Board not available');
+}
+
+// The seat rule of both/seats.ts over the game's rows as they are now.
+async function seatsAsync(game: Game) {
+  const limit = seatLimit(game, game.board());
+  const players = await Players.find({ gameId: game._id }).fetchAsync();
+  const requests = await JoinRequests.find({ gameId: game._id }).fetchAsync();
+  return {
+    free: freeSeats(limit, players, requests),
+    open: openSeats(limit, players, requests),
+  };
+}
+
+// Mongo's refusal of a taken `_id`, as the driver throws it.
+function isDuplicateKey(error: unknown) {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === 11000;
+}
+
+const ALREADY_ASKED = 'You already asked to join this game.';
+
+export const requestJoin = createMethod({
+  name: 'requestJoin',
+  // A deliberate click, as joinGame, and it inserts a row and a chat line.
+  rateLimit: { limit: 5, interval: 10000 },
+  validate: checkArgsWith(schemas.requestJoin),
+  async run({ gameId }: Doc<typeof schemas.requestJoin>) {
+    // Logged in, as in createGame above.
+    const user = (await Meteor.userAsync())!;
+    const game = await Games.findOneAsync(gameId);
+    if (!game) throw new Meteor.Error(404, 'Game id not found!');
+    requireRunning(game);
+
+    if (await Players.findOneAsync({ gameId, userId: user._id })) {
+      throw new Meteor.Error(403, 'You already have a seat in this game.');
+    }
+    // Any state: a denied or dismissed row is what keeps that user out, and it says nothing
+    // the pending one does not.
+    const _id = joinRequestId(gameId, user._id);
+    if (await JoinRequests.findOneAsync(_id)) throw new Meteor.Error(409, ALREADY_ASKED);
+    if (game.joinRequestsClosed) throw new Meteor.Error(409, 'Join requests are disabled.');
+    const { free, open } = await seatsAsync(game);
+    if (free === 0) throw new Meteor.Error(403, 'Game is full.');
+    if (open === 0) throw new Meteor.Error(403, 'Every free seat has a request.');
+    const owner = await Meteor.users.findOneAsync(game.userId);
+    if (!owner?.status?.online) throw new Meteor.Error(409, 'The game owner is offline.');
+
+    const name = getUsername(user);
+    try {
+      await JoinRequests.insertAsync({
+        _id,
+        gameId,
+        userId: user._id,
+        name,
+        status: JOIN_REQUEST_STATUS.PENDING,
+        askedAt: Date.now(),
+        answeredAt: null,
+      });
+    } catch (error) {
+      // A second tab that slipped past the read above: the fixed `_id` refuses its insert.
+      if (isDuplicateKey(error)) throw new Meteor.Error(409, ALREADY_ASKED);
+      throw error;
+    }
+    await game.chatAsync(`${name} asked to join`);
+  },
+});
+
+export const cancelJoinRequest = createMethod({
+  name: 'cancelJoinRequest',
+  validate: checkArgsWith(schemas.cancelJoinRequest),
+  async run({ gameId }: Doc<typeof schemas.cancelJoinRequest>) {
+    // Logged in, as in createGame above.
+    const user = (await Meteor.userAsync())!;
+    const game = await Games.findOneAsync(gameId);
+    if (!game) throw new Meteor.Error(404, 'Game id not found!');
+
+    // Seated already, with the approved row not cleaned up yet: there is nothing to give up.
+    if (await Players.findOneAsync({ gameId, userId: user._id })) {
+      throw new Meteor.Error(403, 'You already have a seat in this game.');
+    }
+    // Never a denied or dismissed row: removing it would let the guest ask again.
+    const removed = await JoinRequests.removeAsync({
+      _id: joinRequestId(gameId, user._id),
+      status: { $in: [JOIN_REQUEST_STATUS.PENDING, JOIN_REQUEST_STATUS.APPROVED] },
+    });
+    // No rate limit here, so no chat line without a row, or a loop could flood the room.
+    if (removed === 0) throw new Meteor.Error(404, 'No request to withdraw.');
+    await game.chatAsync(`${getUsername(user)} withdrew the request to join`);
+  },
+});
+
+export const answerJoinRequest = createMethod({
+  name: 'answerJoinRequest',
+  validate: checkArgsWith(schemas.answerJoinRequest),
+  async run({ gameId, userId, approve, stopRequests }: Doc<typeof schemas.answerJoinRequest>) {
+    // Logged in, as in createGame above.
+    const user = (await Meteor.userAsync())!;
+    const game = await Games.findOneAsync(gameId);
+    if (!game) throw new Meteor.Error(404, 'Game id not found!');
+
+    if (game.userId !== user._id) {
+      throw new Meteor.Error(403, 'Only the owner can answer a join request.');
+    }
+    requireRunning(game);
+    const _id = joinRequestId(gameId, userId);
+    const request = await JoinRequests.findOneAsync(_id);
+    if (request?.status !== JOIN_REQUEST_STATUS.PENDING) {
+      throw new Meteor.Error(409, 'That request is not waiting for an answer.');
+    }
+    // The request limit keeps this from failing but for two answers in the same instant;
+    // nothing here is a transaction.
+    if (approve && (await seatsAsync(game)).free === 0) {
+      throw new Meteor.Error(403, 'Game is full.');
+    }
+
+    // On the pending status, so a double click writes once.
+    const answered = await JoinRequests.updateAsync(
+      { _id, status: JOIN_REQUEST_STATUS.PENDING },
+      {
+        $set: {
+          status: approve ? JOIN_REQUEST_STATUS.APPROVED : JOIN_REQUEST_STATUS.DENIED,
+          answeredAt: Date.now(),
+        },
+      }
+    );
+    if (answered === 0) return;
+    const owner = getUsername(user);
+    // A denial is told to nobody.
+    if (approve) await game.chatAsync(`${owner} approved ${request.name} — joins at the next deal`);
+
+    // Only with the answer that leaves no request waiting: one that arrived a moment before
+    // keeps the door open until it is answered too.
+    if (!stopRequests || game.joinRequestsClosed) return;
+    const waiting = JoinRequests.find({ gameId, status: JOIN_REQUEST_STATUS.PENDING });
+    if ((await waiting.countAsync()) > 0) return;
+    // A plain `$set`, not a claim: the turn never reads or writes the field, and `step` stays put.
+    await Games.updateAsync(gameId, { $set: { joinRequestsClosed: true } });
+    await game.chatAsync(`${owner} disabled join requests`);
   },
 });
 
