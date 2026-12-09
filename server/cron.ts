@@ -39,6 +39,15 @@ function bootGraceMs() {
   return seconds * 1000;
 }
 
+// How long a player may stay offline before `Clean up abandoned games` takes the seat. A
+// browser crash or a computer restart comes back inside it, and the game never waits for the
+// robot meanwhile: a clock fills in random cards for a player who owes them.
+const OFFLINE_GRACE_MS = 5 * 60 * 1000;
+
+// The time each account was first seen offline at a tick, by user id. In memory: a restart
+// forgets it, and the boot grace above covers that, as everybody reads as offline then.
+const offlineSince = new Map<string, number>();
+
 SyncedCron.config({ log: false });
 
 SyncedCron.add({
@@ -159,27 +168,44 @@ SyncedCron.add({
     }
     // A player gone is a player who left: the same removal, in the same phase, where no
     // segment is live under it. A game in any other phase waits for the next tick. Known
-    // limit: offline past the recheck at one tick is gone for good, however many seats.
-    const liveGames = (
-      await Games.find({ started: true, winner: { $exists: false } }).fetchAsync()
-    ).filter(removable);
+    // limit: offline for the whole grace is gone for good, however many seats.
+    const now = Date.now();
+    const seenOffline = new Set<string>();
+    // Presence is read in every live game, whatever its phase, so the time offline runs on
+    // while a turn plays; only the removal waits for a removable game.
+    const liveGames = await Games.find({ started: true, winner: { $exists: false } }).fetchAsync();
     for (const game of liveGames) {
       const players = await Players.find({ gameId: game._id }).fetchAsync();
-      // The rechecks wait together; the removals go one at a time, since each reads the
-      // deck, the seats and the game the one before it wrote.
-      const gone = await Promise.all(players.map((player) => goneAccountAsync(player.userId)));
-      const online = gone.filter((account) => account === null).length;
-      console.log(`Game ${game._id}: ${online} of ${players.length} players online.`);
+      const gone: (Meteor.User | null)[] = [];
+      let offline = 0;
+      for (const player of players) {
+        const account = await offlineAccountAsync(player.userId);
+        let past = false;
+        if (account) {
+          offline++;
+          seenOffline.add(player.userId);
+          const since = offlineSince.get(player.userId) ?? now;
+          offlineSince.set(player.userId, since);
+          past = now - since >= OFFLINE_GRACE_MS;
+        }
+        gone.push(past ? account : null);
+      }
+      console.log(
+        `Game ${game._id}: ${players.length - offline} of ${players.length} players online.`
+      );
+      if (!removable(game)) continue;
       // Outside the program phase only a parked game gets here, and it goes whole: its
-      // players cannot leave it, and one still online can wait for an admin's end.
-      if (game.gamePhase !== GameState.PHASE.PROGRAM && online > 0) continue;
+      // players cannot leave it, and one not gone yet can wait for an admin's end.
+      if (game.gamePhase !== GameState.PHASE.PROGRAM && gone.includes(null)) continue;
 
+      // One at a time, since each removal reads the deck, the seats and the game the one
+      // before it wrote.
       for (const [i, account] of gone.entries()) {
         if (!account) continue;
         // The removal before can have driven the turn on, or ended and removed the game.
         const live = await Games.findOneAsync(game._id);
         if (!live || !removable(live)) break;
-        // Gone already if they left on their own during the recheck.
+        // Gone already if they left on their own since the read above.
         const player = await Players.findOneAsync(players[i]._id);
         if (!player) continue;
         try {
@@ -194,6 +220,10 @@ SyncedCron.add({
           break;
         }
       }
+    }
+    // Back online, or in no live game any more: the next time offline counts from zero.
+    for (const userId of offlineSince.keys()) {
+      if (!seenOffline.has(userId)) offlineSince.delete(userId);
     }
 
     // clean up inactive users
@@ -219,14 +249,10 @@ async function delay(ms: number) {
   return new Promise((resolve) => Meteor.setTimeout(resolve, ms));
 }
 
-// The account of a player offline now and still offline five seconds later; null for one
-// online, back within the five seconds, or with no account at all.
-async function goneAccountAsync(userId: string) {
+// The account of a player who is offline; null for one online or with no account at all.
+async function offlineAccountAsync(userId: string) {
   const user = await Meteor.users.findOneAsync(userId);
   // `status!` for the same reason as the unstarted-game job above: holding a Players row
   // means this account has logged in at least once.
-  if (!user || user.status!.online) return null;
-  await delay(5000);
-  const recheck = await Meteor.users.findOneAsync(userId);
-  return recheck && !recheck.status!.online ? recheck : null;
+  return user && !user.status!.online ? user : null;
 }

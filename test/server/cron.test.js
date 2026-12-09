@@ -985,16 +985,30 @@ describe(UNSTARTED, () => {
   });
 });
 
+// How long the job lets a player stay offline before it takes the seat — see server/cron.ts.
+const OFFLINE_GRACE_MS = 5 * 60 * 1000;
+
 describe(ABANDONED, () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.useFakeTimers();
-    // The job sits out the five minutes after boot (last test below). Startup ran earlier
+    // The job sits out the five minutes after boot (first test below). Startup ran earlier
     // in this file, at about the real time the fake clock starts from, so begin past it.
     vi.setSystemTime(Date.now() + BOOT_GRACE_MS);
+    // The job keeps when it first saw each account offline, in memory, for the life of the
+    // module. A tick with nobody offline forgets every one, so no test inherits another's.
+    await runCronJob(ABANDONED);
   });
 
   // One test below overrides the grace through Meteor.settings; put it back either way.
   afterEach(() => setSettings());
+
+  // One tick sees the player go; the next one, the grace later, takes the seat.
+  async function runPastOfflineGrace(duringGrace = async () => {}) {
+    await runCronJob(ABANDONED);
+    await duringGrace();
+    vi.setSystemTime(Date.now() + OFFLINE_GRACE_MS);
+    await runCronJob(ABANDONED);
+  }
 
   // mizzao:user-status marks every user offline in its own Meteor.startup, and clients
   // need seconds — after a long outage, minutes of DDP back-off — to reconnect. Without
@@ -1008,18 +1022,23 @@ describe(ABANDONED, () => {
     await insertPlayer(game._id, { userId: 'a', name: 'ann' });
 
     vi.setSystemTime(boot.getTime() + BOOT_GRACE_MS - 1000);
-    await runWithRecheck(ABANDONED);
+    await runCronJob(ABANDONED);
     expect(await Players.find({ gameId: game._id }).countAsync()).toBe(1);
     expect(await Chat.find({ gameId: game._id }).countAsync()).toBe(0);
 
-    vi.setSystemTime(boot.getTime() + BOOT_GRACE_MS);
-    await runWithRecheck(ABANDONED);
+    // The tick inside the boot grace saw nobody, so this is the first to see ann go.
+    vi.setSystemTime(boot.getTime() + BOOT_GRACE_MS - 1000 + OFFLINE_GRACE_MS);
+    await runCronJob(ABANDONED);
+    expect(await Players.find({ gameId: game._id }).countAsync()).toBe(1);
+
+    vi.setSystemTime(boot.getTime() + BOOT_GRACE_MS - 1000 + 2 * OFFLINE_GRACE_MS);
+    await runCronJob(ABANDONED);
     expect(await Games.findOneAsync(game._id)).toBeUndefined();
   });
 
   // The default is measured against production's DDP back-off. A test run has no back-off
   // and no patience, so the grace is settable — test/e2e/settings.json drops it to ten
-  // seconds, which is what lets an e2e run see this job clear games from an earlier run.
+  // seconds, which is what lets an e2e run see this job work.
   it('takes a shorter grace from Meteor.settings.BOOT_GRACE_SEC', async () => {
     const boot = new Date('2026-08-27T12:00:00Z');
     vi.setSystemTime(boot);
@@ -1028,20 +1047,61 @@ describe(ABANDONED, () => {
     const game = await insertGame();
     await insertPlayer(game._id, { userId: 'a', name: 'ann' });
 
-    // Ten seconds in, the default grace would still be sitting this one out.
-    vi.setSystemTime(boot.getTime() + 10_000);
-    await runWithRecheck(ABANDONED);
-    expect(await Players.find({ gameId: game._id }).countAsync()).toBe(1);
-
+    // Ten seconds in, the default grace would still be sitting this tick out, and the one
+    // the offline grace later would be the first to see ann go.
     setSettings({ BOOT_GRACE_SEC: 10 });
     vi.setSystemTime(boot.getTime() + 10_000);
-    await runWithRecheck(ABANDONED);
+    await runCronJob(ABANDONED);
+    vi.setSystemTime(boot.getTime() + 10_000 + OFFLINE_GRACE_MS);
+    await runCronJob(ABANDONED);
+
     expect(await Games.findOneAsync(game._id)).toBeUndefined();
   });
 
+  // A browser crash or a computer restart comes back inside five minutes. Meanwhile the
+  // game does not wait: a clock fills in random cards for a player who owes them.
+  it('takes the seat only after five minutes offline', async () => {
+    await user('a', { online: true });
+    await user('b', { online: false, name: 'bob' });
+    const game = await insertGame();
+    await insertPlayer(game._id, { userId: 'a', name: 'ann' });
+    await insertPlayer(game._id, { userId: 'b', name: 'bob' });
+
+    await runCronJob(ABANDONED);
+    vi.setSystemTime(Date.now() + OFFLINE_GRACE_MS - 60_000);
+    await runCronJob(ABANDONED);
+    expect(await Players.find({ gameId: game._id }).countAsync()).toBe(2);
+    expect(await Chat.find({ gameId: game._id }).countAsync()).toBe(0);
+
+    vi.setSystemTime(Date.now() + 60_000);
+    await runCronJob(ABANDONED);
+    expect(await Players.find({ gameId: game._id }).countAsync()).toBe(1);
+  });
+
+  // The time offline is one stretch: a player who came back starts from zero next time.
+  it('keeps a player who comes back inside the grace, and counts again from zero', async () => {
+    await user('a', { online: true });
+    await user('b', { online: false });
+    const game = await insertGame();
+    await insertPlayer(game._id, { userId: 'a', name: 'ann' });
+    await insertPlayer(game._id, { userId: 'b', name: 'bob' });
+
+    await runCronJob(ABANDONED);
+    await Meteor.users.updateAsync('b', { $set: { 'status.online': true } });
+    vi.setSystemTime(Date.now() + 2 * 60_000);
+    await runCronJob(ABANDONED);
+    await Meteor.users.updateAsync('b', { $set: { 'status.online': false } });
+    vi.setSystemTime(Date.now() + 3 * 60_000);
+    await runCronJob(ABANDONED);
+
+    // Five minutes since bob was first seen offline, but two since he went again.
+    expect(await Players.find({ gameId: game._id }).countAsync()).toBe(2);
+    expect(await Chat.find({ gameId: game._id }).countAsync()).toBe(0);
+  });
+
   // A row cannot be removed under a play segment, so the job waits for the program phase,
-  // as a leave does. A replay of a PLAY segment runs ~30 s, inside this job's minute.
-  it('leaves a game outside the program phase for the next tick', async () => {
+  // as a leave does. The time offline runs on while the turn plays.
+  it('counts the time offline outside the program phase, and takes the seat back in it', async () => {
     await user('a', { online: true });
     await user('b', { online: false });
     const game = await insertGame({
@@ -1051,14 +1111,14 @@ describe(ABANDONED, () => {
     await insertPlayer(game._id, { userId: 'a', name: 'ann' });
     await insertPlayer(game._id, { userId: 'b', name: 'bob' });
 
-    await runWithRecheck(ABANDONED);
+    await runPastOfflineGrace();
 
     expect(await Games.findOneAsync(game._id)).toEqual(game);
     expect(await Players.find({ gameId: game._id }).countAsync()).toBe(2);
     expect(await Chat.find({ gameId: game._id }).countAsync()).toBe(0);
 
     await Games.updateAsync(game._id, { $set: { gamePhase: GameState.PHASE.PROGRAM } });
-    await runWithRecheck(ABANDONED);
+    await runCronJob(ABANDONED);
 
     expect(await Players.find({ gameId: game._id }).countAsync()).toBe(1);
   });
@@ -1079,7 +1139,7 @@ describe(ABANDONED, () => {
     }
     await insertDeck(game._id);
 
-    await runWithRecheck(ABANDONED);
+    await runPastOfflineGrace();
 
     expect(await Games.findOneAsync(game._id)).toBeUndefined();
     for (const rows of [Players, Cards, Decks, Chat]) {
@@ -1099,7 +1159,7 @@ describe(ABANDONED, () => {
     await insertPlayer(game._id, { userId: 'a', name: 'ann' });
     await insertPlayer(game._id, { userId: 'b', name: 'bob' });
 
-    await runWithRecheck(ABANDONED);
+    await runPastOfflineGrace();
 
     expect(await Games.findOneAsync(game._id)).toEqual(game);
     expect(await Players.find({ gameId: game._id }).countAsync()).toBe(2);
@@ -1117,7 +1177,7 @@ describe(ABANDONED, () => {
     await insertDeck(game._id);
     await Chat.insertAsync({ gameId: game._id, message: 'Game started', submitted: Date.now() });
 
-    await runWithRecheck(ABANDONED);
+    await runPastOfflineGrace();
 
     expect(await Games.findOneAsync(game._id)).toBeUndefined();
     for (const rows of [Players, Cards, Decks, Chat]) {
@@ -1137,7 +1197,7 @@ describe(ABANDONED, () => {
       await insertPlayer(game._id, { userId: 'a', name: 'ann' });
       await insertPlayer(game._id, { userId: 'b', name: 'bob' });
 
-      await runWithRecheck(ABANDONED);
+      await runPastOfflineGrace();
 
       const gameDoc = await Games.findOneAsync(game._id);
       expect(gameDoc.gamePhase).toBe(GameState.PHASE.PROGRAM);
@@ -1155,25 +1215,10 @@ describe(ABANDONED, () => {
     const game = await insertGame({ min_player });
     await insertPlayer(game._id, { userId: 'a', name: 'ann' });
 
-    await runWithRecheck(ABANDONED);
+    await runPastOfflineGrace();
 
     expect(await Games.findOneAsync(game._id)).toEqual(game);
     expect(await Players.find({ gameId: game._id }).countAsync()).toBe(1);
-  });
-
-  it('keeps a player who reconnects during the recheck window', async () => {
-    await user('a', { online: true });
-    await user('b', { online: false });
-    const game = await insertGame();
-    await insertPlayer(game._id, { userId: 'a', name: 'ann' });
-    await insertPlayer(game._id, { userId: 'b', name: 'bob' });
-
-    await runWithRecheck(ABANDONED, () =>
-      Meteor.users.updateAsync('b', { $set: { 'status.online': true } })
-    );
-
-    expect(await Players.find({ gameId: game._id }).countAsync()).toBe(2);
-    expect(await Chat.find({ gameId: game._id }).countAsync()).toBe(0);
   });
 
   it('ignores a game that is over: its players keep their rows', async () => {
@@ -1181,7 +1226,7 @@ describe(ABANDONED, () => {
     const game = await insertGame({ gamePhase: GameState.PHASE.ENDED, winner: 'ann' });
     await insertPlayer(game._id, { userId: 'a', name: 'ann' });
 
-    await runWithRecheck(ABANDONED);
+    await runPastOfflineGrace();
 
     expect(await Games.findOneAsync(game._id)).toEqual(game);
     expect(await Players.find({ gameId: game._id }).countAsync()).toBe(1);
@@ -1204,7 +1249,7 @@ describe(ABANDONED, () => {
     });
     await insertDeck(game._id, { cards: [1] });
 
-    await runWithRecheck(ABANDONED);
+    await runPastOfflineGrace();
 
     const chat = await Chat.find({ gameId: game._id }).fetchAsync();
     expect(chat.map((c) => c.message)).toEqual(['bob disconnected and left the game']);
@@ -1222,7 +1267,7 @@ describe(ABANDONED, () => {
     await user('stale', { online: true, lastActivity: stale });
     await user('recent', { online: true, lastActivity: recent });
 
-    await runCronJob(ABANDONED); // no games, so no recheck delay to advance
+    await runCronJob(ABANDONED);
 
     expect((await Meteor.users.findOneAsync('stale')).status.online).toBe(false);
     expect((await Meteor.users.findOneAsync('recent')).status.online).toBe(true);

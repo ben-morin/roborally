@@ -43,6 +43,15 @@ const playedGame = async (gameId, name, userId = `id_${name}`) => {
   return Players.insertAsync({ gameId, userId, name });
 };
 
+// The abandoned-game job takes a seat from a player it has seen offline for five minutes: one
+// tick to see them go, a second one five minutes later to act.
+async function runPastOfflineGrace() {
+  vi.useFakeTimers();
+  await runCronJob('Clean up abandoned games');
+  vi.setSystemTime(Date.now() + 5 * 60 * 1000);
+  await runCronJob('Clean up abandoned games');
+}
+
 beforeEach(() => resetFakeCollections());
 afterEach(() => vi.useRealTimers());
 
@@ -162,10 +171,7 @@ describe('games nobody won', () => {
     });
     await Players.insertAsync({ gameId, userId: 'ann', name: 'ann' });
 
-    vi.useFakeTimers();
-    const running = runCronJob('Clean up abandoned games');
-    await vi.advanceTimersByTimeAsync(10_000);
-    await running;
+    await runPastOfflineGrace();
 
     expect(await Games.findOneAsync(gameId)).toBeUndefined();
     await buildHighscores();
@@ -290,10 +296,7 @@ describe('wins by default', () => {
     await Players.insertAsync({ gameId, userId: 'ann', name: 'ann', lives: 3, submitted: false });
     await Players.insertAsync({ gameId, userId: 'bob', name: 'bob' });
 
-    vi.useFakeTimers();
-    const running = runCronJob('Clean up abandoned games');
-    await vi.advanceTimersByTimeAsync(10_000);
-    await running;
+    await runPastOfflineGrace();
 
     expect(await Players.find({ gameId }).countAsync()).toBe(1);
     expect((await Games.findOneAsync(gameId)).winner).toBeUndefined();
