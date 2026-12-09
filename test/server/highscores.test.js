@@ -459,6 +459,17 @@ describe('mostPlayed', () => {
     expect(await listOf('mostPlayed')).toEqual([{ name: 'ann', value: 1, rank: 1 }]);
   });
 
+  // The id stays on an unranked win for the winner's current name, so `ranked` is the filter.
+  it('does not count a win in a game that never had two players', async () => {
+    await wonGame('ann', 'id_ann', { ranked: false });
+    await wonGame('ann', 'id_ann', { ranked: true });
+    await wonGame('bob', 'id_bob', { ranked: false });
+
+    await buildHighscores();
+
+    expect(await listOf('mostWon')).toEqual([{ name: 'ann', value: 1, rank: 1 }]);
+  });
+
   it('still counts a seat in a game from before the ranked mark', async () => {
     await playedGame(await Games.insertAsync({ started: true }), 'ann');
 
@@ -591,6 +602,17 @@ describe('winnerUserId backfill', () => {
     await runStartup();
 
     expect((await Games.findOneAsync(gameId)).winnerUserId).toBeUndefined();
+  });
+
+  // It fills in any named winner, so `ranked: false` has to keep the win out after it.
+  it('fills in an unranked game, which still stays out of the rankings', async () => {
+    const gameId = await Games.insertAsync({ winner: 'ann', started: true, ranked: false });
+    await playedGame(gameId, 'ann', 'u1');
+
+    await runStartup();
+
+    expect((await Games.findOneAsync(gameId)).winnerUserId).toBe('u1');
+    expect(await listOf('mostWon')).toEqual([]);
   });
 
   it('does not overwrite a userId that is already recorded', async () => {

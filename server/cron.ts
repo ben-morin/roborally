@@ -12,7 +12,7 @@ import { Games, MAX_RESUME_ATTEMPTS, type Game } from '../collections/games.ts';
 import { Players } from '../collections/players.ts';
 import { bootedAtMs } from './boot.ts';
 import { buildHighscores } from './highscores.ts';
-import { resumeStalledTurnsAsync } from './resume.ts';
+import { resumeStalledTurnsAsync, STALL_MS } from './resume.ts';
 
 export function startCron() {
   SyncedCron.start();
@@ -193,10 +193,11 @@ SyncedCron.add({
       console.log(
         `Game ${game._id}: ${players.length - offline} of ${players.length} players online.`
       );
-      if (!removable(game)) continue;
+      if (!removable(game, now)) continue;
       // Outside the program phase only a parked game gets here, and it goes whole: its
       // players cannot leave it, and one not gone yet can wait for an admin's end.
-      if (game.gamePhase !== GameState.PHASE.PROGRAM && gone.includes(null)) continue;
+      const whole = game.gamePhase !== GameState.PHASE.PROGRAM;
+      if (whole && gone.includes(null)) continue;
 
       // One at a time, since each removal reads the deck, the seats and the game the one
       // before it wrote.
@@ -204,10 +205,13 @@ SyncedCron.add({
         if (!account) continue;
         // The removal before can have driven the turn on, or ended and removed the game.
         const live = await Games.findOneAsync(game._id);
-        if (!live || !removable(live)) break;
+        if (!live || !removable(live, now)) break;
         // Gone already if they left on their own since the read above.
         const player = await Players.findOneAsync(players[i]._id);
         if (!player) continue;
+        // A robot out of lives has played its game to the end: its seat stays, and with it
+        // the game played, unless the whole game goes.
+        if (player.lives <= 0 && !whole) continue;
         try {
           await removePlayerAsync(
             live,
@@ -215,7 +219,7 @@ SyncedCron.add({
             `${getUsername(account)} disconnected and left the game`
           );
         } catch (err) {
-          // The game kept moving while it was being ended; the other games go on.
+          // Most likely a game that kept moving while it was being ended. The others go on.
           console.error(`Could not remove a player from game ${game._id}`, err);
           break;
         }
@@ -237,12 +241,13 @@ SyncedCron.add({
   },
 });
 
-// The program phase, or a parked game in any phase: the sweep and the board nudge both skip
-// a game at the replay cap, so no driver is live under a removal from it.
-function removable(game: Game) {
-  return (
-    game.gamePhase === GameState.PHASE.PROGRAM || (game.resumeAttempts ?? 0) >= MAX_RESUME_ATTEMPTS
-  );
+// The program phase, or a parked game in any phase. The sweep and the board nudge both skip
+// a game at the replay cap, but a player's answer or a clock can still drive it, so it must
+// also have gone a whole stall with no step.
+function removable(game: Game, now: number) {
+  if (game.gamePhase === GameState.PHASE.PROGRAM) return true;
+  const parked = (game.resumeAttempts ?? 0) >= MAX_RESUME_ATTEMPTS;
+  return parked && (game.lastStepAt?.getTime() ?? 0) < now - STALL_MS;
 }
 
 async function delay(ms: number) {

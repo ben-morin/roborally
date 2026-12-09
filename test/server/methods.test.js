@@ -13,12 +13,13 @@ import {
   unblockedMethods,
 } from '../setup.js';
 import { methodsConfig, simulatedMethods } from '../stubs/jam-method.js';
-import { insertCards, insertGame, insertPlayer } from '../helpers/fixtures.js';
+import { insertCards, insertDeck, insertGame, insertPlayer } from '../helpers/fixtures.js';
 import { BoardBox } from '../../both/board_box.ts';
 import { CardLogic, scheduleAutoSubmit } from '../../both/cardlogic.ts';
 import { GameLogic } from '../../both/gamelogic.ts';
 import { GameState } from '../../both/gamestate.ts';
 import { CHAT_GRACE_MS } from '../../both/methods/chat.ts';
+import { removePlayerAsync } from '../../both/methods/games.ts';
 import { Cards } from '../../collections/cards.ts';
 import { Chat } from '../../collections/chat.ts';
 import { Decks } from '../../collections/deck.ts';
@@ -622,6 +623,54 @@ describe('leaveGame', () => {
 
     expect(nextPhase).toHaveBeenCalledWith(game._id);
     expect(await Games.findOneAsync(game._id)).toMatchObject({ timer: -1, timerStartedAt: null });
+  });
+
+  // A removal starts from a read that can be a beat old: a clock that ran out can have
+  // driven the turn into PLAY since. Everyone living has submitted there, and a claim would
+  // take the turn from its driver and deal in the middle of it.
+  it('leaves a turn alone that moved past programming while the removal ran', async () => {
+    const nextPhase = vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue();
+    const stale = await insertGame({ gamePhase: GameState.PHASE.PROGRAM });
+    const leaver = await insertPlayer(stale._id, { userId: 'gone', name: 'gone' });
+    await insertPlayer(stale._id, { userId: 'a', name: 'a', submitted: true });
+    await insertPlayer(stale._id, { userId: 'b', name: 'b', submitted: true });
+    await Games.updateAsync(stale._id, {
+      $set: { gamePhase: GameState.PHASE.PLAY },
+      $inc: { step: 1 },
+    });
+    const moved = await Games.findOneAsync(stale._id);
+
+    await removePlayerAsync(stale, leaver, 'gone left the game');
+
+    expect(nextPhase).not.toHaveBeenCalled();
+    expect(await Games.findOneAsync(stale._id)).toEqual(moved);
+  });
+
+  // A leave beside the job's removal of the other last player, landing after this one
+  // counted a player still there: the other takes the game, and this one must neither throw
+  // nor leave its chat line behind.
+  it('lets a removal beside it take the game, with nothing left behind', async () => {
+    const game = await insertGame({ gamePhase: GameState.PHASE.PROGRAM });
+    const seats = [];
+    for (const userId of ['a', 'b']) {
+      const player = await insertPlayer(game._id, { userId, name: userId });
+      await insertCards(player._id, game._id, { userId, handCards: [1, 2] });
+      seats.push(player);
+    }
+    await insertDeck(game._id);
+    const read = Games.findOneAsync.bind(Games);
+    // The first read of the game after the count, where the drive-on starts.
+    vi.spyOn(Games, 'findOneAsync').mockImplementationOnce(async (...args) => {
+      await removePlayerAsync(game, seats[1], 'b left the game');
+      return read(...args);
+    });
+
+    await removePlayerAsync(game, seats[0], 'a left the game');
+
+    expect(await Games.findOneAsync(game._id)).toBeUndefined();
+    for (const rows of [Players, Cards, Decks, Chat]) {
+      expect(await rows.find({ gameId: game._id }).countAsync()).toBe(0);
+    }
   });
 
   it('leaves an unstarted game without touching the deck or ending it', async () => {

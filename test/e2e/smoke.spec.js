@@ -123,8 +123,7 @@ test('a new player signs up, creates a game and plays a register', async ({ page
     // `default` is already selected, so a single selection would prove nothing; going
     // through risky_exchange makes both round trips observable. Both boards are on the
     // Beginner tab, the active one for a new game, so no tab click is needed. The game
-    // has to END on `default`: it is a min_player 1 board, and the abandoned-game cron
-    // ends a started game that has one player online whenever min_player > 1.
+    // has to END on `default`, the board the rest of the journey is written for.
     await selectBoard('risky_exchange');
     await selectBoard('default');
   });

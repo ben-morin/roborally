@@ -211,34 +211,33 @@ export async function removePlayerAsync(game: Game, player: Player, chatLine: st
   }
   await Cards.removeAsync({ gameId, userId: player.userId });
   await Players.removeAsync({ gameId, userId: player.userId });
-  // A game that is over keeps its winner, whoever leaves it afterwards.
-  if (game.started && game.gamePhase !== GameState.PHASE.ENDED) {
-    if ((await Players.find({ gameId }).countAsync()) === 0) {
-      console.log('Nobody left in the game.');
-      // Ended first: its rows cannot go from under a live phase. No chat line, as the
-      // chat goes with the game.
-      await endAfterLeaveAsync(gameId);
-      await game.removeWithChildrenAsync();
-      return;
-    }
-    if (game.gamePhase === GameState.PHASE.PROGRAM) {
-      // The leaver was one of the players the others were waiting on, so the same call
-      // their submit would have made has to be made here — nothing else will make it.
-      // Re-read for a current `step`: the claims below are conditional on it.
-      const live = (await Games.findOneAsync(gameId))!;
-      if ((await startTimerIfLastOwingAsync(live)) === 0) {
-        // Nobody left to hear from. Drive the turn on exactly as the last submit would,
-        // but without awaiting it: the rest of the turn is half a minute of animation
-        // and this method answers the browser of the player walking out.
-        if (await live.advanceAsync({ $set: { timer: -1, timerStartedAt: null } })) {
-          void GameState.nextGamePhaseAsync(gameId).catch((err) =>
-            console.error(`could not drive game ${gameId} on after a leave`, err)
-          );
-        }
-      }
-    }
-  }
+  // Before the count: a removal of the last player that runs beside this one then takes it.
   await game.chatAsync(chatLine);
+  // A game that is over keeps its winner, whoever leaves it afterwards.
+  if (!game.started || game.gamePhase === GameState.PHASE.ENDED) return;
+  if ((await Players.find({ gameId }).countAsync()) === 0) {
+    console.log('Nobody left in the game.');
+    // Ended first: its rows cannot go from under a live phase.
+    await endAfterLeaveAsync(gameId);
+    await game.removeWithChildrenAsync();
+    return;
+  }
+  // Re-read for the phase and `step` of now: the claims below are conditional on them, and
+  // the turn can have moved on, or a removal beside this one taken the game, since `game`.
+  const live = await Games.findOneAsync(gameId);
+  // Past PROGRAM the turn has its driver: a claim here would deal in the middle of it.
+  if (live?.gamePhase !== GameState.PHASE.PROGRAM) return;
+  // The leaver was one of the players the others were waiting on, so the same call their
+  // submit would have made has to be made here — nothing else will make it.
+  if ((await startTimerIfLastOwingAsync(live)) > 0) return;
+  // Nobody left to hear from. Drive the turn on exactly as the last submit would, but
+  // without awaiting it: the rest of the turn is half a minute of animation and this
+  // method answers the browser of the player walking out.
+  if (await live.advanceAsync({ $set: { timer: -1, timerStartedAt: null } })) {
+    void GameState.nextGamePhaseAsync(gameId).catch((err) =>
+      console.error(`could not drive game ${gameId} on after a leave`, err)
+    );
+  }
 }
 
 // The ending of a game everyone left, under the claim like every other: a plain update left

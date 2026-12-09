@@ -1124,7 +1124,8 @@ describe(ABANDONED, () => {
   });
 
   // A parked game is stuck outside the program phase, where nobody can leave it. Nothing
-  // drives it any more, so the job takes it whole once every player has gone.
+  // drives it any more, so the job takes it whole once every player has gone, a robot out
+  // of lives too.
   it('removes a parked game with its rows when every player has gone, in any phase', async () => {
     await user('a', { online: false });
     await user('b', { online: false });
@@ -1134,7 +1135,8 @@ describe(ABANDONED, () => {
       resumeAttempts: MAX_RESUME_ATTEMPTS,
     });
     for (const userId of ['a', 'b']) {
-      const player = await insertPlayer(game._id, { userId, name: userId });
+      const lives = userId === 'b' ? 0 : 3;
+      const player = await insertPlayer(game._id, { userId, name: userId, lives });
       await insertCards(player._id, game._id, { userId });
     }
     await insertDeck(game._id);
@@ -1164,6 +1166,48 @@ describe(ABANDONED, () => {
     expect(await Games.findOneAsync(game._id)).toEqual(game);
     expect(await Players.find({ gameId: game._id }).countAsync()).toBe(2);
     expect(await Chat.find({ gameId: game._id }).countAsync()).toBe(0);
+  });
+
+  // The replay cap stops the sweep and the nudge, not a player's answer or a clock: a
+  // parked game one of those drove again has its driver, until it goes a stall with no step.
+  it('leaves a parked game alone while it still takes steps', async () => {
+    await user('a', { online: false });
+    await user('b', { online: false });
+    const game = await insertGame({
+      gamePhase: GameState.PHASE.PLAY,
+      playPhase: GameState.PLAY_PHASE.MOVE_BOTS,
+      resumeAttempts: MAX_RESUME_ATTEMPTS,
+    });
+    await insertPlayer(game._id, { userId: 'a', name: 'ann' });
+    await insertPlayer(game._id, { userId: 'b', name: 'bob' });
+
+    // A step a second before the tick that would take the game.
+    const lastStepAt = () => new Date(Date.now() + OFFLINE_GRACE_MS - 1000);
+    await runPastOfflineGrace(() =>
+      Games.updateAsync(game._id, { $set: { lastStepAt: lastStepAt() } })
+    );
+
+    expect(await Players.find({ gameId: game._id }).countAsync()).toBe(2);
+    expect(await Chat.find({ gameId: game._id }).countAsync()).toBe(0);
+  });
+
+  // An eliminated player has nothing left to do and may well close the tab. Their seat is
+  // the game they played, so the job leaves it.
+  it('keeps the seat of a robot out of lives', async () => {
+    await user('a', { online: true, name: 'ann' });
+    await user('b', { online: false, name: 'bob' });
+    await user('c', { online: false, name: 'cy' });
+    const game = await insertGame();
+    await insertPlayer(game._id, { userId: 'a', name: 'ann' });
+    await insertPlayer(game._id, { userId: 'b', name: 'bob' });
+    await insertPlayer(game._id, { userId: 'c', name: 'cy', lives: 0 });
+
+    await runPastOfflineGrace();
+
+    const names = (await Players.find({ gameId: game._id }).fetchAsync()).map((p) => p.name);
+    expect(names).toEqual(['ann', 'cy']);
+    const messages = (await Chat.find({ gameId: game._id }).fetchAsync()).map((c) => c.message);
+    expect(messages).toEqual(['bob disconnected and left the game']);
   });
 
   it('removes a game with its rows when every player has gone', async () => {

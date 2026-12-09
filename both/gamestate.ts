@@ -500,9 +500,10 @@ async function checkIfWeHaveAWinner(game: Game) {
         $set: {
           gamePhase: GameState.PHASE.ENDED,
           winner: player.name,
-          // The aggregation key. `winner` is a display name and display names are not
-          // unique; server/highscores.ts counts wins per account, so it needs this.
-          ...(ranked ? { winnerUserId: player.userId } : {}),
+          // The account key. `winner` is a display name and display names are not unique:
+          // the rankings count wins per account, and the game list shows the winner's
+          // current name, an unranked game's too.
+          winnerUserId: player.userId,
           stopped: new Date().getTime(),
         },
       });
@@ -542,7 +543,7 @@ async function checkIfWeHaveAWinner(game: Game) {
       $set: {
         gamePhase: GameState.PHASE.ENDED,
         winner: survivor.name,
-        ...(ranked ? { winnerUserId: survivor.userId } : {}),
+        winnerUserId: survivor.userId,
         stopped: new Date().getTime(),
       },
     });

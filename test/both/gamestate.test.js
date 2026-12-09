@@ -636,7 +636,8 @@ describe('checkIfWeHaveAWinner (via CHECKPOINTS)', () => {
     const gameDoc = await Games.findOneAsync(game._id);
     expect(gameDoc.gamePhase).toBe(GameState.PHASE.ENDED);
     expect(gameDoc.winner).toBe('solo');
-    expect(gameDoc.winnerUserId).toBeUndefined();
+    // Kept for the winner's current name; `ranked: false` is what leaves the win out.
+    expect(gameDoc.winnerUserId).toBe('solo_account');
     expect(highscores).not.toHaveBeenCalled();
     const messages = (await Chat.find({ gameId: game._id }).fetchAsync()).map((c) => c.message);
     expect(messages).toContain('Player solo won the game!!');
@@ -786,7 +787,7 @@ describe('checkIfWeHaveAWinner (via CHECKPOINTS)', () => {
     const gameDoc = await Games.findOneAsync(game._id);
     expect(gameDoc.gamePhase).toBe(GameState.PHASE.ENDED);
     expect(gameDoc.winner).toBe('survivor');
-    expect(gameDoc.winnerUserId).toBeUndefined();
+    expect(gameDoc.winnerUserId).toBe('survivor_account');
     expect(highscores).not.toHaveBeenCalled();
     const messages = (await Chat.find({ gameId: game._id }).fetchAsync()).map((c) => c.message);
     expect(messages).toContain('Player survivor won the game!!');

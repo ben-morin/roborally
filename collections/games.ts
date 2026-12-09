@@ -304,8 +304,8 @@ export class Game {
 // two. `createGame` seeds them null and the startup backfill in server/backfill.ts fills them
 // in on games that predate that, so "absent" is no longer reachable.
 //
-// `winnerUserId` is the one deliberate exception: it is absent when there is no win that
-// counts and never null, because server/highscores.ts counts wins with an `$exists` filter.
+// `winnerUserId` is the one deliberate exception: it is absent when there is no winner and
+// never null, because server/highscores.ts counts wins with an `$exists` filter.
 const schema = {
   _id: ID,
   name: String,

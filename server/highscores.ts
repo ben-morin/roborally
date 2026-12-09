@@ -25,9 +25,8 @@ interface Standing {
 export async function buildHighscores() {
   console.log('Building Highscores');
 
-  // `winnerUserId` is written only for a win that counts, so its presence is the whole
-  // filter: a game still in progress has none, and neither does one that ended with
-  // 'Nobody' or one that never had two players.
+  // `winnerUserId` is written only where there is a real winner: a game still in progress
+  // has none, and neither does one that ended with 'Nobody'.
   const wins = await Games.find(
     { winnerUserId: { $exists: true } },
     { fields: { winnerUserId: 1, stopped: 1 } }
@@ -35,7 +34,8 @@ export async function buildHighscores() {
   // A seat counts from when its game was created: a player row keeps no time of its own.
   const games = await Games.find({}, { fields: { submitted: 1, ranked: 1 } }).fetchAsync();
   const created = new Map(games.map((game) => [game._id, game.submitted]));
-  // Only `false` leaves a seat out: a game from before the field counts as it always did.
+  // Only `false` leaves a game's win and seats out: one from before the field counts as it
+  // always did.
   const unranked = new Set(games.filter((game) => game.ranked === false).map((game) => game._id));
   const seats = await Players.find({}, { fields: { userId: 1, gameId: 1 } }).fetchAsync();
   // The name each account has now, so a renamed player's row follows them.
@@ -46,7 +46,9 @@ export async function buildHighscores() {
 
   const mostWon = standings(
     wins.flatMap((game) =>
-      game.winnerUserId ? [{ userId: game.winnerUserId, at: game.stopped }] : []
+      game.winnerUserId && !unranked.has(game._id)
+        ? [{ userId: game.winnerUserId, at: game.stopped }]
+        : []
     ),
     names
   );
