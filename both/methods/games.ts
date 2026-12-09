@@ -4,7 +4,6 @@ import { BoardBox } from '../board_box.ts';
 import { CardLogic, startTimerIfLastOwingAsync } from '../cardlogic.ts';
 import { isRoundSeconds } from '../clock.ts';
 import { gameNameProblem } from '../gameName.ts';
-import { GameLogic } from '../gamelogic.ts';
 import { GameState } from '../gamestate.ts';
 import { getUsername } from '../permissions.ts';
 import type { Doc } from '../schemas/infer.ts';
@@ -19,7 +18,7 @@ import {
   JoinRequests,
   joinRequestId,
 } from '../../collections/joinRequests.ts';
-import { newPlayerDoc, Players, type Player } from '../../collections/players.ts';
+import { newCardsDoc, newPlayerDoc, Players, type Player } from '../../collections/players.ts';
 
 // The lobby and lifecycle surface: making a game, sitting down at one, leaving it,
 // cancelling it, choosing its board and its options, starting it, asking for a seat once it
@@ -49,21 +48,15 @@ export async function joinGameAsync(gameId: string, user: Meteor.User | null) {
   const author = getUsername(user!);
   let playerId;
   if (!(await Players.findOneAsync({ gameId, userId: user!._id }))) {
-    // A seat taken after the start has no start point and no robotId, and the deck was
-    // already sized for the seats the game started with — see `deckSize` in
-    // collections/games.ts.
+    // A seat in a started game goes through a request the owner answers, and the deal gives
+    // it a start point and a robotId within the seats the deck was sized for — see
+    // `seatJoinersAsync` in both/gamestate.ts.
     if (game.started) throw new Meteor.Error(403, 'Game already started.');
     if ((await Players.find({ gameId }).countAsync()) >= game.max_player) {
       throw new Meteor.Error(403, 'Game is full.');
     }
     playerId = await Players.insertAsync(newPlayerDoc(gameId, user!._id, author, game.boardName));
-    await Cards.insertAsync({
-      gameId,
-      playerId,
-      userId: user!._id,
-      chosenCards: Array.from({ length: GameLogic.CARD_SLOTS }, () => CardLogic.EMPTY),
-      handCards: [],
-    });
+    await Cards.insertAsync(newCardsDoc(gameId, playerId, user!._id));
   }
   await game.chatAsync(`${author} joined the game`, gameId);
   return true;
@@ -195,6 +188,12 @@ export async function removePlayerAsync(game: Game, player: Player, chatLine: st
       await player.discardOptionCardAsync(name);
     }
   }
+  // The deal removes the request of a guest it seats, but a crash can come between the two.
+  // Left behind, that row would seat this player again at the next deal.
+  await JoinRequests.removeAsync({
+    _id: joinRequestId(gameId, player.userId),
+    status: JOIN_REQUEST_STATUS.APPROVED,
+  });
   await Cards.removeAsync({ gameId, userId: player.userId });
   await Players.removeAsync({ gameId, userId: player.userId });
   // Before the count: a removal of the last player that runs beside this one then takes it.

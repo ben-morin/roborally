@@ -7,10 +7,11 @@ import type { Doc } from '../both/schemas/infer.ts';
 // `Players.cards` carries the CardLogic.COVERED sentinel instead, which is why this
 // collection exists at all and why the publication filters on `userId`.
 //
-// Every field is required. There is one insert site — `joinGame` — and it writes all
-// five; everything after that is a `$set` on `handCards`, `chosenCards` or both, plus the
-// whole-document replaces in `Games.restoreSnapshotAsync`, which put a complete document
-// back. No field ever arrives late, and none is ever null.
+// Every field is required. Both insert sites — `joinGame`, and the deal that seats a player
+// after the start — write all five through `newCardsDoc` in ./players.ts; everything after
+// that is a `$set` on `handCards`, `chosenCards` or both, plus the whole-document replaces
+// in `Games.restoreSnapshotAsync`, which put a complete document back. No field ever arrives
+// late, and none is ever null.
 const schema = {
   _id: ID,
   gameId: String,

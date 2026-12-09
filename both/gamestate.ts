@@ -1,5 +1,11 @@
+import { Cards } from '../collections/cards.ts';
 import { Games, type Game, type GameDoc, type SegmentSnapshot } from '../collections/games.ts';
-import { Players, type Player } from '../collections/players.ts';
+import {
+  JOIN_REQUEST_STATUS,
+  JoinRequests,
+  type JoinRequestDoc,
+} from '../collections/joinRequests.ts';
+import { newCardsDoc, newPlayerDoc, Players, type Player } from '../collections/players.ts';
 import { Board } from './board.ts';
 import {
   CardLogic,
@@ -9,7 +15,9 @@ import {
 } from './cardlogic.ts';
 import { clockSeconds, respawnMsLeft } from './clock.ts';
 import { GameLogic } from './gamelogic.ts';
+import { getUsername } from './permissions.ts';
 import { ringOrder } from './respawnOrder.ts';
+import { freeRobotId, seatLimit } from './seats.ts';
 import { shuffle } from './shuffle.ts';
 import { Tile } from './tile.ts';
 
@@ -74,6 +82,16 @@ export function setBuildHighscores(fn: () => Promise<void>) {
 // reason above.
 export function buildHighscoresAsync() {
   return buildHighscores();
+}
+
+// The boot grace lives in server/boot.ts, out of reach for the same reason. After a restart
+// mizzao:user-status shows everybody offline until their browser is back, and the boot sweep
+// and the board nudge replay a stalled deal at exactly that moment: the deal must not take an
+// approved guest's seat for it. The server injects the rule as it loads; false until then.
+let inBootGrace = () => false;
+
+export function setInBootGrace(fn: () => boolean) {
+  inBootGrace = fn;
 }
 
 const _NEXT_PHASE_DELAY = 250;
@@ -147,6 +165,8 @@ async function nextGamePhaseAsync(gameId: string) {
 }
 
 async function playDealPhase(game: Game) {
+  // Before the players are read, so a robot seated here is dealt in with the rest.
+  if (!(await seatJoinersAsync(game))) return;
   const players = await game.playersAsync();
   let playersToDeal: Player[] = [];
 
@@ -223,6 +243,8 @@ async function playDealPhase(game: Game) {
     $inc: { programRound: 1 },
   });
   if (!claimed) return;
+  // Before the timed return below, or a timed game would never clean up.
+  await clearSeatedRequestsAsync(game);
   if (timerStart) {
     scheduleAutoSubmit(game._id, timerStart, clockSeconds(game) * 1000);
     return;
@@ -232,6 +254,104 @@ async function playDealPhase(game: Game) {
   // robots never answer at all. A timed game gets here only with nobody owing.
   if ((await startTimerIfLastOwingAsync(game)) === 0) {
     await game.nextGamePhaseAsync();
+  }
+}
+
+// A guest the owner let in takes a seat first thing in the deal: the one stretch of the turn
+// where nothing counts the players and every robot stands still. Oldest answer first. The
+// requests stay until the claim that opens PROGRAM, so a replay — which restores the players
+// and cards from before this — seats the same guests again. Resolves to false on a lost claim.
+async function seatJoinersAsync(game: Game) {
+  const approved = await JoinRequests.find(
+    { gameId: game._id, status: JOIN_REQUEST_STATUS.APPROVED },
+    { sort: { answeredAt: 1 } }
+  ).fetchAsync();
+  for (const request of approved) await seatJoinerAsync(game, request);
+  // The mark is "two players at the same time, at least once", and a late robot can be the
+  // second. Never turned off; a game with no field predates the mark and is left without one.
+  if (game.ranked === false && (await game.playerCntAsync()) >= 2) {
+    return await game.advanceAsync({ $set: { ranked: true } });
+  }
+  return true;
+}
+
+async function seatJoinerAsync(game: Game, request: JoinRequestDoc) {
+  const { _id: gameId } = game;
+  // Read for this request and not once before the loop: a seat this deal gave already counts.
+  // A seated user's row is a leftover the cleanup after the PROGRAM claim removes.
+  if (await Players.findOneAsync({ gameId, userId: request.userId })) return;
+  const user = await Meteor.users.findOneAsync(request.userId);
+  const name = user ? getUsername(user) : request.name;
+  if (!user?.status?.online) {
+    // Passed over and kept for the next deal: after a restart everybody reads as offline.
+    if (inBootGrace()) return;
+    await dropRequestAsync(request);
+    await game.chatAsync(`${name} was not here and lost the seat`);
+    return;
+  }
+  const board = game.board();
+  const players = await game.playersAsync();
+  const robot = freeRobotId(board, players, seatLimit(game, board));
+  // Two guests let in at the same instant can pass the request limit; the deal seats those
+  // that fit.
+  if (robot === null) {
+    await dropRequestAsync(request);
+    await game.chatAsync(`No seat left for ${name}`);
+    return;
+  }
+  // The start point it would have had at the start of the game, which is also its archive.
+  const start = board.startpoints[robot];
+  const { position, direction } = await entryAsync(game, board, players, start);
+  const playerId = await Players.insertAsync({
+    ...newPlayerDoc(gameId, user._id, name, game.boardName),
+    // The index as a string, as startGame writes it.
+    robotId: String(robot),
+    start: { x: start.x, y: start.y, direction: start.direction },
+    position,
+    direction,
+  });
+  await Cards.insertAsync(newCardsDoc(gameId, playerId, user._id));
+  await game.chatAsync(`${name} joined the game`);
+}
+
+// By status, so a row a removal turned to 'dismissed' a moment ago stays.
+async function dropRequestAsync(request: JoinRequestDoc) {
+  await JoinRequests.removeAsync({ _id: request._id, status: JOIN_REQUEST_STATUS.APPROVED });
+}
+
+type StartPoint = Board['startpoints'][number];
+
+// A robot seated after the start enters on its start point, facing the way it says. With a
+// robot standing there, it takes the square a reentering robot whose clock ran out would,
+// facing the first way the reentry rule allows, or the start point's way if none is clear.
+async function entryAsync(game: Game, board: Board, players: Player[], start: StartPoint) {
+  // A robot waiting to reenter is out of play wherever it is parked.
+  const taken = players.some(
+    (player) =>
+      !player.needsRespawn && player.position.x === start.x && player.position.y === start.y
+  );
+  if (!taken) return { position: { x: start.x, y: start.y }, direction: start.direction };
+  const [square] = await freeSquaresNearAsync(game, board, start.x, start.y);
+  if (!square) throw new Error(`No free square for a new robot in game ${game._id}`);
+  const [clear] = await clearFacingsAsync(game, board, square.x, square.y);
+  return {
+    position: { x: square.x, y: square.y },
+    direction: clear?.dir ?? start.direction,
+  };
+}
+
+// Once the claim that opens PROGRAM has won, the requests of the guests this deal seated go;
+// until then a replay of the deal needs them. A crash before this leaves them for the next
+// deal, which skips a seated user and comes back here. Denied and dismissed rows stay: they
+// keep the door shut. So does an approved row with no seat yet, passed over in the boot grace.
+async function clearSeatedRequestsAsync(game: Game) {
+  const approved = await JoinRequests.find({
+    gameId: game._id,
+    status: JOIN_REQUEST_STATUS.APPROVED,
+  }).fetchAsync();
+  for (const request of approved) {
+    if (!(await Players.findOneAsync({ gameId: game._id, userId: request.userId }))) continue;
+    await dropRequestAsync(request);
   }
 }
 
@@ -250,8 +370,9 @@ async function playProgramCardsSubmitted(game: Game) {
 async function playNextRespawn(game: Game) {
   if (game.waitingForRespawn.length > 0) {
     // The queue is non-empty and holds ids of players of this game, so the pop and the
-    // lookup both find one; `start` is written for every player by `startGame`, long
-    // before a robot can need respawning. Each `!` records a TypeError this already throws.
+    // lookup both find one; `start` is written for every player by `startGame`, or by the
+    // deal that seats a player after the start, before a robot can need respawning. Each
+    // `!` records a TypeError this already throws.
     const player = (await Players.findOneAsync(game.waitingForRespawn.pop()))!;
     let nextPhase;
     const x = player.start!.x;
@@ -579,56 +700,71 @@ type RespawnOption = NonNullable<GameDoc['selectOptions']>[number];
 
 async function prepareChooseRespawnPosition(game: Game) {
   // Both respawn phases are dispatched by `playNextRespawn`, which picks the robot and
-  // writes its id in the same claim; `start` is written by `startGame`.
+  // writes its id in the same claim; `start` is written by `startGame`, or by the deal that
+  // seats a player after the start.
   const player = (await Players.findOneAsync(game.respawnPlayerId!))!;
-  const selectOptions: RespawnOption[] = [];
   const x = player.start!.x;
   const y = player.start!.y;
-  const board = game.board();
+  const selectOptions = await freeSquaresNearAsync(game, game.board(), x, y);
+  await offerRespawnOptionsAsync(game, player, selectOptions);
+}
+
+// The free squares nearest (x,y), in the order a reentering robot is offered them; the first
+// is where one whose clock runs out lands, and where a robot seated after the start enters
+// when its start point is taken.
+async function freeSquaresNearAsync(game: Game, board: Board, x: number, y: number) {
+  const squares: RespawnOption[] = [];
   // House rule: the base game says "adjacent space" (radius 1). If every
   // adjacent square is a pit, off-board, or occupied, expand outward ring
   // by ring until at least one valid square is found, capped at the board's
   // longer dimension so the loop always terminates.
   const maxR = Math.max(board.width, board.height);
-  for (let r = 1; r <= maxR && selectOptions.length === 0; ++r) {
-    // The first pass has always taken in the archive itself: the nearest square of all.
+  for (let r = 1; r <= maxR && squares.length === 0; ++r) {
+    // The first pass has always taken in (x,y) itself: the nearest square of all.
     const offsets = r === 1 ? [[0, 0], ...ringOrder(1)] : ringOrder(r);
-    // The order is the offer's: the first square is where a robot whose clock runs out lands.
     for (const [dx, dy] of offsets) {
       if (
         board.onBoard(x + dx, y + dy) &&
         !(await game.isPlayerOnTileAsync(x + dx, y + dy)) &&
         board.getTile(x + dx, y + dy).type !== Tile.VOID
       ) {
-        selectOptions.push({ x: x + dx, y: y + dy } as RespawnOption);
+        squares.push({ x: x + dx, y: y + dy } as RespawnOption);
       }
     }
   }
-  await offerRespawnOptionsAsync(game, player, selectOptions);
+  return squares;
 }
 
 async function prepareChooseRespawnDirection(game: Game) {
   // Same two invariants as prepareChooseRespawnPosition above.
   const player = (await Players.findOneAsync(game.respawnPlayerId!))!;
-  const selectOptions: RespawnOption[] = [];
   const x = player.position.x;
   const y = player.position.y;
   const board = game.board();
   const onArchive = player.start!.x === x && player.start!.y === y;
-  const facings: RespawnOption[] = [];
-  for (let dir = 0; dir < 4; ++dir) {
-    const step = Board.to_step(dir);
-    const facing = { x: x + step.x, y: y + step.y, dir };
-    facings.push(facing);
-    // Rules p.8: on any square but its archive, a robot cannot face another robot in its
-    // line of sight 3 spaces away or closer.
-    if (onArchive || !(await robotInSightAsync(game, board, x, y, step))) {
-      selectOptions.push(facing);
-    }
-  }
+  const facings = [0, 1, 2, 3].map((dir) => facingAt(x, y, dir));
+  const selectOptions = onArchive ? facings : await clearFacingsAsync(game, board, x, y);
   // Nothing clear means robots close on all four lines: the rule cannot be met, so the player
   // still gets a choice rather than nothing to click until the clock runs out.
   await offerRespawnOptionsAsync(game, player, selectOptions.length > 0 ? selectOptions : facings);
+}
+
+// Direction `dir` from (x,y), with the square the robot faces.
+function facingAt(x: number, y: number, dir: number): RespawnOption {
+  const step = Board.to_step(dir);
+  return { x: x + step.x, y: y + step.y, dir };
+}
+
+// Rules p.8: on any square but its archive, a robot cannot face another robot in its line of
+// sight 3 spaces away or closer. The facings from (x,y) that leaves: up, right, down, left.
+async function clearFacingsAsync(game: Game, board: Board, x: number, y: number) {
+  const clear: RespawnOption[] = [];
+  for (let dir = 0; dir < 4; ++dir) {
+    if (!(await robotInSightAsync(game, board, x, y, Board.to_step(dir)))) {
+      clear.push(facingAt(x, y, dir));
+    }
+  }
+  return clear;
 }
 
 // End of the server's part: the options go on the table and the robot's clock starts, or

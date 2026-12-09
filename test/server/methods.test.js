@@ -1682,6 +1682,38 @@ describe('join requests', () => {
       });
     });
   });
+
+  // A crash between the claim that opens PROGRAM and the deal's cleanup leaves the approved
+  // row of a guest who is seated. The next deal would seat that player again after a leave.
+  describe('a seated player who leaves', () => {
+    it('takes the approved request a crash left behind, and no other row', async () => {
+      const game = await ownedGame();
+      await seat(game._id, 'pat', '1');
+      await insertRequest(game._id, 'wes');
+      await insertRequest(game._id, 'dee', DENIED);
+      await insertRequest(game._id, 'ann', APPROVED);
+      await seat(game._id, 'gus', '2');
+      await insertRequest(game._id, 'gus', APPROVED);
+
+      await call('leaveGame', { gameId: game._id });
+
+      expect(await requestOf(game._id, 'gus')).toBeUndefined();
+      expect((await requestOf(game._id, 'wes')).status).toBe(PENDING);
+      expect((await requestOf(game._id, 'dee')).status).toBe(DENIED);
+      expect((await requestOf(game._id, 'ann')).status).toBe(APPROVED);
+    });
+
+    it('keeps a dismissed row, which is what keeps that user out', async () => {
+      const game = await ownedGame();
+      await seat(game._id, 'pat', '1');
+      await seat(game._id, 'gus', '2');
+      await insertRequest(game._id, 'gus', DISMISSED);
+
+      await call('leaveGame', { gameId: game._id });
+
+      expect((await requestOf(game._id, 'gus')).status).toBe(DISMISSED);
+    });
+  });
 });
 
 // An owner gone from a started game hands it on, so somebody at the table can still answer a

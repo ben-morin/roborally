@@ -193,6 +193,34 @@ describe('endAsync', () => {
   });
 });
 
+describe('restoreSnapshotAsync', () => {
+  // The deal seats an approved guest after its claim took the snapshot, so the guest's two
+  // rows are younger than it. A replayed deal seats the guest again.
+  it("removes a player and a cards row younger than the snapshot, and no other game's", async () => {
+    const game = await insertGame({ gamePhase: GameState.PHASE.PLAY });
+    const old = await insertPlayer(game._id, { userId: 'old', damage: 0 });
+    await insertCards(old._id, game._id, { userId: 'old', handCards: [1, 2] });
+    await insertDeck(game._id, { cards: [3, 4] });
+    await game.advanceAsync({ $set: { gamePhase: GameState.PHASE.DEAL } });
+    const young = await insertPlayer(game._id, { userId: 'young' });
+    await insertCards(young._id, game._id, { userId: 'young', handCards: [3, 4] });
+    await Players.updateAsync(old._id, { $set: { damage: 2 } }); // the crashed run's work
+    const other = await insertGame();
+    const stranger = await insertPlayer(other._id, { userId: 'stranger' });
+    await insertCards(stranger._id, other._id, { userId: 'stranger' });
+
+    await game.restoreSnapshotAsync();
+
+    const players = await Players.find({ gameId: game._id }).fetchAsync();
+    expect(players.map((p) => [p._id, p.damage])).toEqual([[old._id, 0]]);
+    const cards = await Cards.find({ gameId: game._id }).fetchAsync();
+    expect(cards.map((row) => [row.playerId, row.handCards])).toEqual([[old._id, [1, 2]]]);
+    expect((await Decks.findOneAsync({ gameId: game._id })).cards).toEqual([3, 4]);
+    expect(await Players.find({ gameId: other._id }).countAsync()).toBe(1);
+    expect(await Cards.find({ gameId: other._id }).countAsync()).toBe(1);
+  });
+});
+
 describe('deckSizeAsync / newDeckAsync', () => {
   it('deals from the size the game stored, whatever the seats say now', async () => {
     // A 9-player game that has lost a player: the live count says 8, but the ids already

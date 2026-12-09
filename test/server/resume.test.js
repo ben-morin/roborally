@@ -1,10 +1,11 @@
 // The sweep's selection on its own: which games resumeStalledTurnsAsync hands to
 // GameState.resumeAsync and which it leaves alone. What resumeAsync then does to a game is
 // test/both/gamestate.test.js's business; the cron wiring is test/server/cron.test.js's.
-// At the end, the boot's other repair: the programming and respawn clocks a restart lost.
+// At the end, the boot's other repair: the programming and respawn clocks a restart lost;
+// and the boot grace the server hands the deal.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetFakeCollections } from '../setup.js';
-import { insertGame, insertPlayer } from '../helpers/fixtures.js';
+import { insertCards, insertDeck, insertGame, insertPlayer } from '../helpers/fixtures.js';
 import { stubBoard } from '../helpers/board.js';
 import { RESPAWN_SECONDS } from '../../both/clock.ts';
 import { GameLogic } from '../../both/gamelogic.ts';
@@ -12,6 +13,7 @@ import { GameState } from '../../both/gamestate.ts';
 import { Chat } from '../../collections/chat.ts';
 import { markBooted } from '../../server/boot.ts';
 import { Games, MAX_RESUME_ATTEMPTS } from '../../collections/games.ts';
+import { JoinRequests, joinRequestId } from '../../collections/joinRequests.ts';
 import { Players } from '../../collections/players.ts';
 import {
   needsDriver,
@@ -537,5 +539,55 @@ describe('rescheduleRespawnClocksAsync', () => {
     await rescheduleRespawnClocksAsync();
 
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+// The deal seats an approved guest only while the guest is online, but after a restart
+// everybody reads as offline until their browser is back. server/boot.ts hands the deal the
+// same grace the abandoned-game job sits out, so the boot sweep's replayed deal takes no seat.
+describe('the boot grace the deal is handed', () => {
+  const BOOT = new Date('2026-08-27T12:00:00Z');
+  const GRACE_MS = 5 * 60 * 1000;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    markBooted(BOOT.getTime());
+  });
+  afterEach(() => {
+    markBooted(0);
+    vi.useRealTimers();
+  });
+
+  // Resolves to how many of the game's requests the deal left.
+  async function dealWithOfflineGuest() {
+    stubBoard().startpoints = [0, 1].map((x) => ({ x, y: 5, direction: GameLogic.UP }));
+    const game = await insertGame({ gamePhase: DEAL });
+    const robot = await insertPlayer(game._id, { userId: 'ann', robotId: '0' });
+    await insertCards(robot._id, game._id, { userId: 'ann' });
+    await insertDeck(game._id, { cards: Array.from({ length: 84 }, (_, i) => i) });
+    await Meteor.users.insertAsync({ _id: 'gus', profile: { name: 'gus' }, status: {} });
+    await JoinRequests.insertAsync({
+      _id: joinRequestId(game._id, 'gus'),
+      gameId: game._id,
+      userId: 'gus',
+      name: 'gus',
+      status: 'approved',
+      askedAt: 1,
+      answeredAt: 2,
+    });
+    const p = GameState.nextGamePhaseAsync(game._id);
+    await vi.advanceTimersByTimeAsync(1000);
+    await p;
+    expect(await Players.findOneAsync({ userId: 'gus' })).toBeUndefined();
+    return JoinRequests.find({ gameId: game._id }).countAsync();
+  }
+
+  it('keeps an offline guest’s request inside it and drops the request after it', async () => {
+    vi.setSystemTime(BOOT.getTime() + GRACE_MS - 2000);
+    expect(await dealWithOfflineGuest()).toBe(1);
+
+    resetFakeCollections();
+    vi.setSystemTime(BOOT.getTime() + GRACE_MS);
+    expect(await dealWithOfflineGuest()).toBe(0);
   });
 });

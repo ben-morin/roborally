@@ -170,15 +170,26 @@ export class Game {
   }
   // Put players, cards and deck back to where the current segment started. Whole-document
   // writes, so a field the crashed run added is gone again too. A document that no longer
-  // exists (a player who left mid-turn) is skipped, never re-inserted. When the segment
-  // started with no deck at all — the very first deal — any deck the crashed run created is
-  // removed, so the replayed deal builds a fresh full one instead of dealing from a deck
-  // that already handed out cards the restored hands no longer hold.
+  // exists (a player who left mid-turn) is skipped, never re-inserted. A player or cards row
+  // younger than the snapshot is removed: the only ones are the seats the deal gives an
+  // approved guest after the DEAL claim took the snapshot, and the replayed deal gives them
+  // again — kept, that robot's first hand would be in its row and in the restored deck at
+  // once. When the segment started with no deck at all — the very first deal — any deck the
+  // crashed run created is removed, so the replayed deal builds a fresh full one instead of
+  // dealing from a deck that already handed out cards the restored hands no longer hold.
   async restoreSnapshotAsync() {
     // The one place the snapshot's shape is asserted rather than derived, because the
     // schema says `Any` on the field on purpose. Not `| undefined`: the only caller,
     // `GameState.resumeAsync`, checks the snapshot is there and matches the phase first.
     const snapshot = this.segmentSnapshot as SegmentSnapshot;
+    const playerIds = new Set(snapshot.players.map((doc) => doc._id));
+    for (const player of await Players.find({ gameId: this._id }).fetchAsync()) {
+      if (!playerIds.has(player._id)) await Players.removeAsync(player._id);
+    }
+    const cardsIds = new Set(snapshot.cards.map((doc) => doc._id));
+    for (const cards of await Cards.find({ gameId: this._id }).fetchAsync()) {
+      if (!cardsIds.has(cards._id)) await Cards.removeAsync(cards._id);
+    }
     for (const doc of snapshot.players) {
       if (!(await Players.findOneAsync(doc._id))) continue;
       const { _id, ...fields } = doc;

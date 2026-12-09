@@ -27,11 +27,12 @@ import { crashAtWrite, resetFakeCollections, SimulatedCrash, writeCount } from '
 import { insertCards, insertDeck, insertGame, insertPlayer } from '../helpers/fixtures.js';
 import { stubBoard } from '../helpers/board.js';
 import { GameLogic } from '../../both/gamelogic.ts';
-import { GameState, setBuildHighscores } from '../../both/gamestate.ts';
+import { GameState, setBuildHighscores, setInBootGrace } from '../../both/gamestate.ts';
 import { Tile } from '../../both/tile.ts';
 import { Cards } from '../../collections/cards.ts';
 import { Decks } from '../../collections/deck.ts';
 import { Games } from '../../collections/games.ts';
+import { JoinRequests, joinRequestId } from '../../collections/joinRequests.ts';
 import { Players } from '../../collections/players.ts';
 import { resumeStalledTurnsAsync, STALL_MS } from '../../server/resume.ts';
 
@@ -318,5 +319,203 @@ describe.each(SCENARIOS)('%s', (_name, seed, expectEnd, crashFrom, expectAfterLa
     );
 
     expect(await finalState()).toEqual(reference.state);
+  });
+});
+
+// A guest the owner let in is seated first thing in the deal, after the claim that took the
+// deal's snapshot. A replay restores the players and cards from before the seat, removes the
+// rows the seat added, and seats the guest again from the request, which stays until the
+// claim that opens PROGRAM. Seeded at the start of the deal segment, snapshot and all, so
+// every crash point is inside it: `a` and `b` hold last turn's cards, `c` takes start point 2.
+// Solo, `b` is not there and the game started unranked, so the deal also claims the mark.
+function seedSeatingDeal({ solo = false } = {}) {
+  return async () => {
+    stubBoard().startpoints = [0, 1, 2].map((x) => ({ x, y: 5, direction: GameLogic.UP }));
+    const game = await seedGame({
+      gamePhase: GameState.PHASE.PLAY,
+      waitingForRespawn: [],
+      ...(solo ? { ranked: false } : {}),
+    });
+    const a = await seedRobot(game._id, 'a', {
+      robotId: '0',
+      position: { x: 1, y: 2 },
+      direction: GameLogic.RIGHT,
+    });
+    await insertCards(a._id, game._id, { userId: 'a', ...SEATING_HANDS.a });
+    if (!solo) {
+      const b = await seedRobot(game._id, 'b', {
+        robotId: '1',
+        position: { x: 4, y: 2 },
+        direction: GameLogic.LEFT,
+      });
+      await insertCards(b._id, game._id, { userId: 'b', ...SEATING_HANDS.b });
+    }
+    await insertDeck(game._id, { cards: SEATING_DECK });
+    await Meteor.users.insertAsync({ _id: 'c', profile: { name: 'c' }, status: { online: true } });
+    await JoinRequests.insertAsync({
+      _id: joinRequestId(game._id, 'c'),
+      gameId: game._id,
+      userId: 'c',
+      name: 'c',
+      status: 'approved',
+      askedAt: T0.getTime(),
+      answeredAt: T0.getTime(),
+    });
+    // What the turn's claim into the deal writes, the snapshot included.
+    await game.advanceAsync({ $set: { gamePhase: GameState.PHASE.DEAL } });
+    return game._id;
+  };
+}
+
+const SEATING_HANDS = {
+  a: { handCards: [60, 61, 62, 63], chosenCards: [48, 50, 24, 0, 52] },
+  b: { handCards: [70, 71], chosenCards: [49, 7, 51, 25, 53] },
+};
+const SEATING_DECK = Array.from({ length: 20 }, (_, i) => 100 + i);
+
+function everyCard(solo) {
+  const held = (solo ? [SEATING_HANDS.a] : [SEATING_HANDS.a, SEATING_HANDS.b]).flatMap(
+    ({ handCards, chosenCards }) => [...handCards, ...chosenCards]
+  );
+  return [...SEATING_DECK, ...held].sort((x, y) => x - y);
+}
+
+// Every card id in the deck, in a hand and in a register, sorted: each must be there once.
+async function cardsInPlay() {
+  const deck = (await Decks.find().fetchAsync()).flatMap((d) => d.cards);
+  const held = (await Cards.find().fetchAsync()).flatMap((row) => [
+    ...row.handCards,
+    ...row.chosenCards.filter((id) => id >= 0),
+  ]);
+  return [...deck, ...held].sort((x, y) => x - y);
+}
+
+// The write index of the first call to `collection[method]` that `match` accepts, in an
+// undisturbed run of the seed.
+async function writeIndexOf(seed, collection, method, match) {
+  const gameId = await reseed(seed);
+  const original = collection[method].bind(collection);
+  let index = null;
+  vi.spyOn(collection, method).mockImplementation((...args) => {
+    if (index == null && match(...args)) index = writeCount() + 1;
+    return original(...args);
+  });
+  await drive(() => GameState.nextGamePhaseAsync(gameId));
+  return index;
+}
+
+const APPROVED_ROW = expect.objectContaining({ userId: 'c', status: 'approved' });
+
+// A replay seats the guest again, under new ids; everything else has to match.
+function seatIdsErased(state) {
+  return {
+    ...state,
+    players: state.players.map((p) => (p.userId === 'c' ? { ...p, _id: 'seat' } : p)),
+    cards: state.cards.map((row) =>
+      row.userId === 'c' ? { ...row, _id: 'seat', playerId: 'seat' } : row
+    ),
+  };
+}
+
+describe.each([
+  ['a guest seated at the deal', false],
+  ['a guest seated at the deal of a solo game, which that makes ranked', true],
+])('%s', (_name, solo) => {
+  const seed = seedSeatingDeal({ solo });
+  const seat = solo ? 1 : 2;
+
+  afterEach(() => setInBootGrace(() => false));
+
+  it('ends with the guest seated and dealt in, and does so identically twice', async () => {
+    const first = await runReference(seed);
+    expect(first.state.games[0]).toMatchObject({
+      gamePhase: GameState.PHASE.PROGRAM,
+      programRound: 2,
+      ...(solo ? { ranked: true } : {}),
+    });
+    expect(first.state.players.find((p) => p.userId === 'c')).toMatchObject({
+      robotId: String(seat),
+      start: { x: seat, y: 5, direction: GameLogic.UP },
+      position: { x: seat, y: 5 },
+      direction: GameLogic.UP,
+      submitted: false,
+    });
+    expect(first.state.cards.find((row) => row.userId === 'c').handCards).toHaveLength(9);
+    expect(await JoinRequests.find().fetchAsync()).toEqual([]);
+    expect(await cardsInPlay()).toEqual(everyCard(solo));
+    const second = await runReference(seed);
+    expect(second.state).toEqual(first.state);
+  });
+
+  it.each(['before', 'after'])(
+    'a crash %s any write of the deal ends with one seat for the guest and every card in one place',
+    async (when) => {
+      const reference = await runReference(seed);
+      const opened = await writeIndexOf(
+        seed,
+        Games,
+        'updateAsync',
+        (_selector, modifier) => modifier.$set?.gamePhase === GameState.PHASE.PROGRAM
+      );
+      const cleanup = await writeIndexOf(seed, JoinRequests, 'removeAsync', () => true);
+      expect(cleanup).toBe(reference.lastWrite);
+      for (let index = reference.firstWrite; index <= reference.lastWrite; index++) {
+        const label = `crash ${when} write #${index}`;
+        const recovered = await crashAndRecover(seed, index, when);
+        expect(seatIdsErased(recovered), label).toEqual(seatIdsErased(reference.state));
+        const seats = await Players.find({ userId: 'c' }).fetchAsync();
+        const rows = await Cards.find({ userId: 'c' }).fetchAsync();
+        expect(seats, label).toHaveLength(1);
+        expect(
+          rows.map((row) => row.playerId),
+          label
+        ).toEqual([seats[0]._id]);
+        expect(await cardsInPlay(), label).toEqual(everyCard(solo));
+        // With the claim that opens PROGRAM in and the cleanup not, nothing replays and the
+        // request outlives this deal; the next one skips the seated guest and removes it.
+        const landed = when === 'after' ? index : index - 1;
+        const leftOver = landed >= opened && landed < cleanup;
+        expect(await JoinRequests.find().fetchAsync(), label).toEqual(
+          leftOver ? [APPROVED_ROW] : []
+        );
+      }
+    }
+  );
+
+  it('a crash after the seat, replayed with the guest offline inside the boot grace, passes the guest over until the next deal', async () => {
+    const seated = await writeIndexOf(seed, Cards, 'insertAsync', (doc) => doc.userId === 'c');
+    const gameId = await reseed(seed);
+    crashAtWrite(seated, 'after');
+    const outcome = await drive(() => GameState.nextGamePhaseAsync(gameId).catch((err) => err));
+    crashAtWrite(null);
+    expect(outcome).toBeInstanceOf(SimulatedCrash);
+    expect(await Cards.find({ userId: 'c' }).countAsync()).toBe(1);
+
+    // The restart: mizzao:user-status shows the guest offline, and the boot grace is on.
+    await Meteor.users.updateAsync('c', { $set: { 'status.online': false } });
+    setInBootGrace(() => true);
+    vi.setSystemTime(Date.now() + STALL_MS + 1000);
+    const replays = await resumeStalledTurnsAsync();
+    await drive(() => Promise.all(replays));
+
+    expect((await Games.findOneAsync(gameId)).gamePhase).toBe(GameState.PHASE.PROGRAM);
+    expect(await Players.find({ userId: 'c' }).countAsync()).toBe(0);
+    expect(await Cards.find({ userId: 'c' }).countAsync()).toBe(0);
+    expect(await cardsInPlay()).toEqual(everyCard(solo));
+    expect(await JoinRequests.find().fetchAsync()).toEqual([APPROVED_ROW]);
+
+    // The browser is back by the next deal, which seats the guest.
+    await Meteor.users.updateAsync('c', { $set: { 'status.online': true } });
+    await (
+      await Games.findOneAsync(gameId)
+    ).advanceAsync({
+      $set: { gamePhase: GameState.PHASE.DEAL },
+    });
+    await drive(() => GameState.nextGamePhaseAsync(gameId));
+
+    expect(await Players.find({ userId: 'c' }).countAsync()).toBe(1);
+    expect((await Cards.findOneAsync({ userId: 'c' })).handCards).toHaveLength(9);
+    expect(await cardsInPlay()).toEqual(everyCard(solo));
+    expect(await JoinRequests.find().fetchAsync()).toEqual([]);
   });
 });

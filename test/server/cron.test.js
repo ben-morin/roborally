@@ -33,7 +33,7 @@ const RESUME = 'Recover stalled turns';
 
 const RESUME_CHAT = 'Server restarted — replaying this turn from the start';
 // What `Clean up abandoned games` sits out after boot when nothing overrides it — see
-// server/cron.ts, where `Meteor.settings.BOOT_GRACE_SEC` can shorten it.
+// server/boot.ts, where `Meteor.settings.BOOT_GRACE_SEC` can shorten it.
 const BOOT_GRACE_MS = 5 * 60 * 1000;
 
 // `name` is the display name the account resolves to, which in production always matches

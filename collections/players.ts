@@ -6,7 +6,7 @@ import { GameLogic } from '../both/gamelogic.ts';
 import type { Doc } from '../both/schemas/infer.ts';
 import { shuffle } from '../both/shuffle.ts';
 import { Tile } from '../both/tile.ts';
-import { Cards } from './cards.ts';
+import { Cards, type CardDoc } from './cards.ts';
 import { Chat } from './chat.ts';
 import { Decks } from './deck.ts';
 import { Games, type Game } from './games.ts';
@@ -132,7 +132,8 @@ export class Player {
     this.position.y += step.y;
   }
   // `direction` is optional on the document but set before a robot can ever rotate:
-  // `startGame` writes it with the start position, and so does every respawn.
+  // `startGame` writes it with the start position, and so do every respawn and the deal
+  // that seats a player after the start.
   rotate(rotation: number) {
     this.direction = this.direction! + rotation + 4;
     this.direction %= 4;
@@ -275,9 +276,10 @@ export class Player {
   }
 }
 
-// The whole player document. The block above the divider is what `joinGame` inserts;
-// everything below it is added later, once a game starts, by a `$set` or by one of the
-// dozen sites that persist a transform instance back whole. Both halves have to be here:
+// The whole player document. The block above the divider is what every new seat gets
+// (`newPlayerDoc` below); everything below it is added once a game starts — by `startGame`,
+// or in the insert itself for a seat taken after the start — then by a `$set` or by one of
+// the dozen sites that persist a transform instance back whole. Both halves have to be here:
 // a whole-document write is checked against the full schema, and the database validator
 // generates `additionalProperties: false`, so a field the schema does not name is refused.
 //
@@ -315,8 +317,9 @@ const schema = {
   direction: Optional(Number),
   // A stringified array index — see the `for...in` note in both/methods/games.ts.
   robotId: Optional(String),
-  // `startGame` writes the board's startpoint, {x, y, direction}; the first checkpoint or
-  // repair tile then REPLACES it with {x, y} only, so `direction` has to stay optional.
+  // `startGame`, or the deal for a seat taken after the start, writes the board's startpoint,
+  // {x, y, direction}; the first checkpoint or repair tile then REPLACES it with {x, y}
+  // only, so `direction` has to stay optional.
   start: Optional({ x: Number, y: Number, direction: Optional(Number) }),
   submitted: Optional(Boolean),
   playedCardsCnt: Optional(Number),
@@ -353,6 +356,21 @@ export function newPlayerDoc(
     // Seeded, not left absent: a player is written back as a whole document a dozen
     // times a turn, and the schema requires the key.
     ablativeCoat: null,
+  };
+}
+
+// The cards row a new seat gets beside its player row, for the same two callers.
+export function newCardsDoc(
+  gameId: string,
+  playerId: string,
+  userId: string
+): Omit<CardDoc, '_id'> {
+  return {
+    gameId,
+    playerId,
+    userId,
+    chosenCards: Array.from({ length: GameLogic.CARD_SLOTS }, () => CardLogic.EMPTY),
+    handCards: [],
   };
 }
 

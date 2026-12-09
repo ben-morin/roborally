@@ -10,33 +10,12 @@ import { removePlayerAsync } from '../both/methods/games.ts';
 import { getUsername } from '../both/permissions.ts';
 import { Games, MAX_RESUME_ATTEMPTS, type Game } from '../collections/games.ts';
 import { Players } from '../collections/players.ts';
-import { bootedAtMs } from './boot.ts';
+import { bootGraceMs, inBootGrace } from './boot.ts';
 import { buildHighscores } from './highscores.ts';
 import { resumeStalledTurnsAsync, STALL_MS } from './resume.ts';
 
 export function startCron() {
   SyncedCron.start();
-}
-
-// mizzao:user-status marks every user offline in its own startup hook, and clients take
-// a few seconds to reconnect — after a long outage, up to five minutes of DDP back-off.
-// Until they do, every live game looks abandoned; `Clean up abandoned games` sits out this
-// grace from `bootedAtMs()` so a restart cannot take every player out of every game.
-//
-// `Meteor.settings.BOOT_GRACE_SEC` overrides the five minutes — in seconds, because the
-// value is written by hand and nobody should have to count zeroes to set ten seconds. It is
-// there for test runs, which have neither the reconnect back-off the default is measured
-// against nor the patience to sit out five minutes to watch this job do anything;
-// test/e2e/settings.json sets it. Leave it unset in production.
-const DEFAULT_BOOT_GRACE_SEC = 5 * 60;
-
-// Read per tick rather than once at load, so a nonsense value cannot be baked in for the
-// life of the process and a test can change it between cases.
-function bootGraceMs() {
-  const configured = Meteor.settings?.BOOT_GRACE_SEC;
-  const seconds =
-    typeof configured === 'number' && configured >= 0 ? configured : DEFAULT_BOOT_GRACE_SEC;
-  return seconds * 1000;
 }
 
 // How long a player may stay offline before `Clean up abandoned games` takes the seat. A
@@ -45,7 +24,8 @@ function bootGraceMs() {
 const OFFLINE_GRACE_MS = 5 * 60 * 1000;
 
 // The time each account was first seen offline at a tick, by user id. In memory: a restart
-// forgets it, and the boot grace above covers that, as everybody reads as offline then.
+// forgets it, and the boot grace (server/boot.ts) covers that, as everybody reads as offline
+// then.
 const offlineSince = new Map<string, number>();
 
 SyncedCron.config({ log: false });
@@ -159,10 +139,10 @@ SyncedCron.add({
   name: 'Clean up abandoned games',
   schedule: (parser) => parser.text('every 1 minute'),
   job: async () => {
-    const graceMs = bootGraceMs();
-    if (Date.now() - bootedAtMs() < graceMs) {
+    // Everybody reads as offline until their browser is back after a restart.
+    if (inBootGrace()) {
       console.log(
-        `Skipping abandoned-game check: the server booted less than ${Math.round(graceMs / 1000)}s ago`
+        `Skipping abandoned-game check: the server booted less than ${Math.round(bootGraceMs() / 1000)}s ago`
       );
       return;
     }
