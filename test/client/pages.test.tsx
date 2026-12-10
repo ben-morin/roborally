@@ -174,6 +174,43 @@ describe('the pages', () => {
     expect(panels()).toHaveLength(4);
   });
 
+  describe("/board/:id and an onlooker's box", () => {
+    /** A running game whose owner is seated and online, and the caller watching it. */
+    async function watched() {
+      await loginAs('owner');
+      const game = (await insertGame({ started: true, userId: 'owner', author: 'owner' }))!;
+      await insertPlayer(game._id, {
+        userId: 'owner',
+        name: 'owner',
+        robotId: '0',
+        start: { x: 1, y: 2 },
+      });
+      await loginAs('me');
+      return game;
+    }
+
+    it('offers the seat on the card panel, in no panel of its own', async () => {
+      const game = await watched();
+
+      open(`/board/${game._id}`);
+
+      const cards = screen.getByRole('heading', { name: 'Players thinking' }).closest('.panel');
+      expect(cards).toContainElement(screen.getByRole('button', { name: 'Ask to join' }));
+      expect(panels()).toHaveLength(3);
+    });
+
+    // Until the players arrive, a seated player has no row either.
+    it('holds it back while the subscriptions are in flight', async () => {
+      const game = await watched();
+      setSubscriptionsLoading(true);
+
+      open(`/board/${game._id}`);
+
+      expect(screen.getByRole('heading', { name: 'Players thinking' })).toBeVisible();
+      expect(screen.queryByRole('button', { name: 'Ask to join' })).toBeNull();
+    });
+  });
+
   // A game everyone left is removed, and whoever still watches its board goes to the list.
   it('/board/:id sends a game that is gone to the list, replacing the entry', () => {
     const router = open('/board/no-such-game');

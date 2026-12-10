@@ -1,5 +1,6 @@
 // The card panel on the board page: the phase label and the programming timer, the
-// player's hand and registers, their own status row, and one row per other player.
+// player's hand and registers, their own status row (an onlooker's box to ask for a seat
+// instead), and one row per other player.
 // Replaces the `cards` template. `CardPanel` rather than `Cards` because that is the
 // collection this file reads — the clash `chat` → `ChatPanel` solved at step 5.
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -37,6 +38,7 @@ import { useRouteParam } from '../useRouteParam.ts';
 import { Power } from '../icons/Power.tsx';
 import { Card } from './Card.tsx';
 import type { UICard } from './Card.tsx';
+import { JoinPanel } from './JoinPanel.tsx';
 import { EYEBROW, OptionCards, PlayerHeader, PlayerStatus } from './PlayerStatus.tsx';
 
 // The label may not wrap, so the font is sized from the button row's own width
@@ -163,7 +165,13 @@ function powerButton(powerState: number): [verb: string, label: string, variant:
   }
 }
 
-export function CardPanel() {
+export interface CardPanelProps {
+  // The seats and the join requests have arrived. Until then a seated player has no row
+  // yet either, and must not be offered a seat.
+  seatsLoaded?: boolean;
+}
+
+export function CardPanel({ seatsLoaded = true }: CardPanelProps) {
   const gameId = useRouteParam('_id');
   const game = useTracker(() => (gameId ? Games.findOne(gameId) : undefined), [gameId]);
   const userId = useTracker(() => Meteor.userId());
@@ -418,18 +426,20 @@ export function CardPanel() {
             </a>
           </div>
         </div>
+      ) : player ? (
+        <div className="player-robot">
+          <PlayerStatus
+            player={player}
+            game={game}
+            own
+            checkpointCnt={checkpointCnt}
+            deckSize={deckSize}
+          />
+        </div>
       ) : (
-        player && (
-          <div className="player-robot">
-            <PlayerStatus
-              player={player}
-              game={game}
-              own
-              checkpointCnt={checkpointCnt}
-              deckSize={deckSize}
-            />
-          </div>
-        )
+        // A reader with no seat: where their own row would be, the box to ask for one, with
+        // its own rule under it, or nothing.
+        seatsLoaded && <JoinPanel game={game} userId={userId} />
       )}
       {player && <hr className="star-well mt-7 mb-7" />}
       {others.map((other) => (

@@ -21,7 +21,7 @@ import { useRouteParam } from '../useRouteParam.ts';
 
 // The panel's 24px sides but 16px top and bottom, and a teal edge so it reads as news.
 const STRIP = 'border-teal py-4';
-const EYEBROW = 'text-xs font-semibold tracking-[.08em] text-teal uppercase';
+const EYEBROW = 'text-xs leading-none font-semibold tracking-[.08em] text-teal uppercase';
 const ROW = 'flex items-center justify-between gap-3 rounded-control bg-raised py-2 pr-2 pl-3';
 const NAME = 'min-w-0 text-left text-sm leading-[1.2] font-semibold wrap-anywhere';
 const BTN =

@@ -20,6 +20,11 @@ import { GameLogic } from '../../both/gamelogic.ts';
 import { GameState } from '../../both/gamestate.ts';
 import { Cards } from '../../collections/cards.ts';
 import { Games } from '../../collections/games.ts';
+import {
+  JOIN_REQUEST_STATUS,
+  JoinRequests,
+  joinRequestId,
+} from '../../collections/joinRequests.ts';
 import { insertCards, insertGame, insertPlayer } from '../helpers/fixtures.js';
 import { loginAs, resetFakeCollections } from '../setup.js';
 import { renderAt, resetRouter, setRoute } from '../helpers/router.tsx';
@@ -888,6 +893,91 @@ describe('the other players', () => {
     expect(document.querySelectorAll('.other-robot')).toHaveLength(1);
     expect(document.querySelector('.player-robot')).not.toBeInTheDocument();
     expect(document.querySelectorAll('hr.star-well')).toHaveLength(1);
+  });
+});
+
+describe("the onlooker's box", () => {
+  /** A running game whose owner is seated and online, and the caller watching it. */
+  async function watch() {
+    await loginAs('owner');
+    // The fixtures read the document straight back, so there is always one.
+    const game = (await insertGame({ userId: 'owner', author: 'owner' }))!;
+    await insertPlayer(game._id, { userId: 'owner', name: 'owner', robotId: '0' });
+    await loginAs('watcher');
+    setRoute(`/board/${game._id}`);
+    return game;
+  }
+
+  async function ask(gameId: string, userId: string, status: string) {
+    await JoinRequests.insertAsync({
+      _id: joinRequestId(gameId, userId),
+      gameId,
+      userId,
+      name: userId,
+      status,
+      askedAt: 1000,
+      answeredAt: status === JOIN_REQUEST_STATUS.PENDING ? null : 2000,
+    });
+  }
+
+  const rules = () => [...document.querySelectorAll('hr.star-well')];
+  const anyBox = () =>
+    screen.queryByText(/^(You are watching|Request sent|Approved · Waiting for deal)$/);
+
+  it("sits under the heading's rule with its own rule under it, above the other players", async () => {
+    await watch();
+
+    renderAt(<CardPanel />);
+
+    const box = screen.getByRole('button', { name: 'Ask to join' }).parentElement;
+    const [headingRule, boxRule] = rules();
+    expect(rules()).toHaveLength(2);
+    expect(headingRule.nextElementSibling).toBe(box);
+    expect(box?.nextElementSibling).toBe(boxRule);
+    expect(boxRule.nextElementSibling).toHaveClass('other-robot');
+  });
+
+  it('draws no box and no rule of its own when there is nothing to ask for', async () => {
+    const game = await watch();
+    await ask(game._id, 'watcher', JOIN_REQUEST_STATUS.DENIED);
+
+    renderAt(<CardPanel />);
+
+    expect(anyBox()).not.toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(rules()).toHaveLength(1);
+    expect(rules()[0].nextElementSibling).toHaveClass('other-robot');
+  });
+
+  // Until the rows arrive a seated player has no row either.
+  it('draws no box and no rule until the seats and the requests have arrived', async () => {
+    await watch();
+
+    renderAt(<CardPanel seatsLoaded={false} />);
+
+    expect(anyBox()).not.toBeInTheDocument();
+    expect(rules()).toHaveLength(1);
+  });
+
+  // The caller owns the game and is online, so with no seat they would be offered one.
+  it.each([
+    ['programming', {}, {}, null],
+    ['outside the program phase', { gamePhase: GameState.PHASE.PLAY }, {}, null],
+    ['out of lives', {}, { lives: 0 }, null],
+    ['seated, the approved request not cleaned up yet', {}, {}, JOIN_REQUEST_STATUS.APPROVED],
+    ['seated, a pending request left over', {}, {}, JOIN_REQUEST_STATUS.PENDING],
+  ])('is never shown to a seated player: %s', async (_case, game, player, status) => {
+    const seated = await seat({ game: { userId: 'me', author: 'me', ...game }, player });
+    if (status) await ask(seated.game._id, 'me', status);
+
+    renderAt(<CardPanel />);
+
+    expect(anyBox()).not.toBeInTheDocument();
+    for (const name of ['Ask to join', 'Waiting for seat', 'Cancel request', 'Give up seat']) {
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+    }
+    // The heading's rule and the one under the player's own row, as before.
+    expect(rules()).toHaveLength(2);
   });
 });
 
