@@ -466,6 +466,9 @@ export function Board() {
   const playerCnt = players.length;
   const you = (player: Player) =>
     player.userId === userId ? 'You' : (names.get(player._id) ?? player.name);
+  // The card panel's words, on the robot itself: whose it is and how hurt, without a look away.
+  const robotTitle = (player: Player) =>
+    `${you(player)} · ${player.lives <= 0 ? 'unrepairable' : `${player.damage * 10}% damaged`}`;
 
   // A game ends inside the checkpoints phase and the game-over write leaves `playPhase`
   // there, so without the `gameEnded` check a finished game fired on every page load.
@@ -584,6 +587,7 @@ export function Board() {
               else robotEls.current.delete(player._id);
             }}
             className={`robot r${player.robotId}${player.lives <= 0 ? ' eliminated' : ''}`}
+            title={robotTitle(player)}
             style={at(position(tileSize, player.position.x, player.position.y))}
           >
             <img

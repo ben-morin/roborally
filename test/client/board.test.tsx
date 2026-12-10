@@ -234,6 +234,30 @@ describe('robots', () => {
     expect(robot()).toHaveClass('eliminated');
   });
 
+  it('names a robot and its damage on hover, in the words of the card panel', async () => {
+    const { game } = await openBoard({ player: { damage: 3 } });
+    await insertPlayer(game._id, {
+      userId: 'them',
+      name: 'them',
+      robotId: '1',
+      start: { x: 2, y: 2 },
+      damage: 0,
+    });
+    await insertPlayer(game._id, {
+      userId: 'gone',
+      name: 'gone',
+      robotId: '2',
+      start: { x: 3, y: 2 },
+      lives: 0,
+    });
+
+    renderAt(<Board />);
+
+    expect(robot('0')).toHaveAttribute('title', 'You · 30% damaged');
+    expect(robot('1')).toHaveAttribute('title', 'them · 0% damaged');
+    expect(robot('2')).toHaveAttribute('title', 'gone · unrepairable');
+  });
+
   it('marks a powered-down robot', async () => {
     await openBoard({ player: { powerState: GameLogic.OFF } });
 
