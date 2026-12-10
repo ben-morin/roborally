@@ -8,6 +8,11 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { routes } from '../../client/views/router.tsx';
+import {
+  JOIN_REQUEST_STATUS,
+  JoinRequests,
+  joinRequestId,
+} from '../../collections/joinRequests.ts';
 import { insertGame, insertPlayer } from '../helpers/fixtures.js';
 import { loginAs, logout, resetFakeCollections } from '../setup.js';
 import { setSubscriptionsLoading } from '../stubs/react-meteor-data.js';
@@ -146,6 +151,27 @@ describe('the pages', () => {
     expect(rightPanel()).toContainElement(screen.getByRole('heading', { name: 'Program cards' }));
     expect(rightPanel()).toContainElement(screen.getByRole('heading', { name: 'Chat' }));
     expect(panels()).toHaveLength(3);
+  });
+
+  it("/board/:id puts the owner's join requests in a panel of their own above the card panel", async () => {
+    const game = (await insertGame({ started: true, userId: 'me', author: 'me' }))!;
+    await insertPlayer(game._id, { userId: 'me', name: 'me', robotId: '0', start: { x: 1, y: 2 } });
+    await JoinRequests.insertAsync({
+      _id: joinRequestId(game._id, 'trundle'),
+      gameId: game._id,
+      userId: 'trundle',
+      name: 'trundle',
+      status: JOIN_REQUEST_STATUS.PENDING,
+      askedAt: 1000,
+      answeredAt: null,
+    });
+
+    open(`/board/${game._id}`);
+
+    const [strip, cards] = rightPanel().querySelectorAll(':scope > .panel');
+    expect(strip).toHaveTextContent('Join requests · 1');
+    expect(cards).toContainElement(screen.getByRole('heading', { name: 'Program cards' }));
+    expect(panels()).toHaveLength(4);
   });
 
   // A game everyone left is removed, and whoever still watches its board goes to the list.
