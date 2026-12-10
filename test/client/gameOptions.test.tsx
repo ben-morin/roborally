@@ -187,8 +187,9 @@ describe('GameOptions for everybody else', () => {
 
     expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
     expect(answer()).toHaveTextContent(text);
-    // A pill in the look of the owner's checked choice.
-    expect(screen.getByText(text)).toHaveClass('rounded-full', 'bg-teal', 'text-navy');
+    // Outlined, not filled: a fact to read, not a choice.
+    expect(screen.getByText(text)).toHaveClass('rounded-full', 'border-line', 'text-white');
+    expect(screen.getByText(text)).not.toHaveClass('bg-teal');
   });
 
   it('reads the answer to a logged-out reader', async () => {

@@ -64,6 +64,8 @@ export const schemas = {
   cancelGame: gameIdOnly,
   selectBoard: { boardName: String, gameId: String },
   setTimedRounds: { gameId: String, timedRounds: Boolean, roundSeconds: Number },
+  setMaxPlayers: { gameId: String, maxPlayers: Number },
+  setJoinRequests: { gameId: String, closed: Boolean },
   startGame: gameIdOnly,
   requestJoin: gameIdOnly,
   cancelJoinRequest: gameIdOnly,

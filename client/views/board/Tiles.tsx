@@ -9,8 +9,8 @@ import { Players } from '../../../collections/players.ts';
 
 export interface TilesProps {
   rows: Tile[][];
-  // The board passes `false`; the thumbnail passes the board's player capacity, and a
-  // start square is drawn only up to that number.
+  // The board passes `false`; the thumbnail passes the board's player capacity, or in the
+  // lobby the game's seats, and a start square is drawn only up to that number.
   showStart: number | false;
 }
 

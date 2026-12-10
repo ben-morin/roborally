@@ -71,19 +71,40 @@ describe('the pages', () => {
 
       open(`/games/${game._id}`);
 
-      for (const name of ['Board', 'Game options']) {
+      for (const name of ['Board', 'Game options', 'Player options']) {
         expect(rightPanel()).not.toContainElement(screen.getByRole('heading', { name }));
       }
-      // The options under the board.
+      // The two option panels under the board, side by side in one row.
       const order = headings();
       expect(order.indexOf('Game options')).toBeGreaterThan(order.indexOf('Board'));
+      const gameOptions = screen.getByRole('heading', { name: 'Game options' }).closest('.panel');
+      const playerOptions = screen
+        .getByRole('heading', { name: 'Player options' })
+        .closest('.panel');
+      expect(gameOptions?.parentElement).toHaveClass('grid', 'grid-cols-2');
+      expect(playerOptions?.previousElementSibling).toBe(gameOptions);
       expect(rightPanel()).toContainElement(screen.getByRole('heading', { level: 2 }));
       for (const name of ['Players', 'Chat']) {
         expect(rightPanel()).toContainElement(screen.getByRole('heading', { name }));
       }
       // The chat last, where every page keeps it.
       expect(order.indexOf('Chat')).toBeGreaterThan(order.indexOf('Players'));
-      expect(panels()).toHaveLength(5);
+      // Board, the two options; actions, players, chat.
+      expect(panels()).toHaveLength(6);
+    });
+
+    // The browser journey clicks these by name, and Playwright matches a name as a substring
+    // whatever its case: beside the seat numbers, each must still be the only one.
+    it("gives the owner's two radio groups no radio name the journey could mistake", async () => {
+      const game = (await insertGame({ started: false, userId: 'me', author: 'me' }))!;
+      await insertPlayer(game._id, { userId: 'me', name: 'me' });
+
+      open(`/games/${game._id}`);
+
+      expect(screen.getAllByRole('radiogroup', { name: /timed rounds/i })).toHaveLength(1);
+      expect(screen.getAllByRole('radio', { name: /60s/i })).toHaveLength(1);
+      expect(screen.getAllByRole('radio', { name: /off/i })).toHaveLength(1);
+      expect(screen.getAllByRole('radio')).toHaveLength(4 + 8);
     });
 
     it('redirects to the board, replacing the entry, once the game has started', async () => {

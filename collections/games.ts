@@ -382,6 +382,9 @@ const schema = {
   ranked: Optional(Boolean),
   // True once the owner turns join requests off. Absent or false, a guest may ask for a seat.
   joinRequestsClosed: Optional(Boolean),
+  // The seats the owner wants, until the start. `max_player` is the lower of this and the
+  // board's, and a board change recomputes it from here. Absent, the board's number holds.
+  seatCap: Optional(Number),
   // The programming timer: -1 off, 1 running, 0 expired. Absent until the first deal, so
   // unlike `timerStartedAt` above it is genuinely two-state.
   timer: Optional(Number),

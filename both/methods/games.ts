@@ -24,7 +24,7 @@ import { newCardsDoc, newPlayerDoc, Players, type Player } from '../../collectio
 // cancelling it, choosing its board and its options, starting it, asking for a seat once it
 // has started and answering that, and the two halves of a respawn.
 //
-// All twelve take the app-wide `serverOnly: true` from ./config.ts — no stub is registered
+// All fourteen take the app-wide `serverOnly: true` from ./config.ts — no stub is registered
 // and no body runs in the browser. They live under `both/` anyway so the view modules can
 // import the functions instead of naming a method by string; the whole gain of jam:method
 // is that a typo is a build error rather than a 404 at click time.
@@ -318,8 +318,9 @@ export const selectBoard = createMethod({
     if (seated > max) {
       throw new Meteor.Error(403, `${seated} players are seated; that board seats ${max}.`);
     }
+    // The owner's number holds on a board that seats it, and comes back after a smaller one.
     await Games.updateAsync(game._id, {
-      $set: { boardName, min_player: min, max_player: max },
+      $set: { boardName, min_player: min, max_player: Math.min(max, game.seatCap ?? max) },
     });
 
     const author = getUsername(user);
@@ -359,6 +360,63 @@ export const setTimedRounds = createMethod({
   },
 });
 
+// How many seats the game has, the owner's until the start, in the shape of setTimedRounds.
+// Kept as `seatCap`, from which a board change recomputes `max_player`.
+export const setMaxPlayers = createMethod({
+  name: 'setMaxPlayers',
+  validate: checkArgsWith(schemas.setMaxPlayers),
+  async run({ gameId, maxPlayers }: Doc<typeof schemas.setMaxPlayers>) {
+    // Logged in, as in createGame above.
+    const user = (await Meteor.userAsync())!;
+    const game = await Games.findOneAsync(gameId);
+    if (!game) throw new Meteor.Error(404, 'Game id not found!');
+
+    if (game.userId !== user._id) {
+      throw new Meteor.Error(403, 'Only the owner can change the game options.');
+    }
+    if (game.started) throw new Meteor.Error(409, 'Game already started.');
+    if (!BoardBox.hasBoard(game.boardName)) {
+      throw new Meteor.Error(409, 'Board not available');
+    }
+    // The board's own maximum: `max_player` may hold a lower number the owner wants to raise.
+    const { max_player: max } = BoardBox.getBoard(game.boardName);
+    if (!Number.isInteger(maxPlayers) || maxPlayers < 1 || maxPlayers > max) {
+      throw new Meteor.Error(400, `Max players must be 1 to ${max}.`);
+    }
+    const seated = await Players.find({ gameId }).countAsync();
+    if (maxPlayers < seated) throw new Meteor.Error(403, `${seated} players are seated.`);
+    // On `seatCap`: after a smaller board, `max_player` can match a number the owner never set.
+    if (game.seatCap === maxPlayers) return;
+
+    await Games.updateAsync(game._id, { $set: { seatCap: maxPlayers, max_player: maxPlayers } });
+    await game.chatAsync(`${getUsername(user)} set the seats to ${maxPlayers}`);
+  },
+});
+
+// Whether a guest may ask for a seat once the game has started. Lobby only: after the start
+// the owner's strip has its own switch, and that one only closes.
+export const setJoinRequests = createMethod({
+  name: 'setJoinRequests',
+  validate: checkArgsWith(schemas.setJoinRequests),
+  async run({ gameId, closed }: Doc<typeof schemas.setJoinRequests>) {
+    // Logged in, as in createGame above.
+    const user = (await Meteor.userAsync())!;
+    const game = await Games.findOneAsync(gameId);
+    if (!game) throw new Meteor.Error(404, 'Game id not found!');
+
+    if (game.userId !== user._id) {
+      throw new Meteor.Error(403, 'Only the owner can change the game options.');
+    }
+    if (game.started) throw new Meteor.Error(409, 'Game already started.');
+    // Absent is open.
+    if ((game.joinRequestsClosed ?? false) === closed) return;
+
+    await Games.updateAsync(game._id, { $set: { joinRequestsClosed: closed } });
+    const author = getUsername(user);
+    await game.chatAsync(`${author} ${closed ? 'disabled' : 'allowed'} join requests`);
+  },
+});
+
 export const startGame = createMethod({
   name: 'startGame',
   validate: checkArgsWith(schemas.startGame),
@@ -390,11 +448,17 @@ export const startGame = createMethod({
     if (players.length > CardLogic.MAX_PLAYERS) {
       throw new Meteor.Error(403, 'Too many players for a deck.');
     }
+    // A board change racing `setMaxPlayers` can leave `max_player` above the start points,
+    // and the loop below would read past them.
+    const { startpoints } = game.board();
+    if (players.length > startpoints.length) {
+      throw new Meteor.Error(403, 'Too many players for the board.');
+    }
 
     // NOTE: `for...in` on purpose — `i` is a string index, and robotId is persisted as
     // that string. Switching to a numeric index would mix types across existing docs.
     for (const i in players) {
-      const start = game.board().startpoints[i];
+      const start = startpoints[i];
       const player = players[i];
       player.position.x = start.x;
       player.position.y = start.y;

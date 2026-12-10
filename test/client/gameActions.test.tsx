@@ -91,23 +91,49 @@ describe('GameActions', () => {
     expect(screen.queryByRole('link', { name: 'Join game' })).not.toBeInTheDocument();
   });
 
+  it('tells a stranger at a full lobby to wait, on a button that is off', async () => {
+    const game = await openLobby({ ownerId: 'them', max_player: 2 });
+    await insertPlayer(game._id, { userId: 'p0' });
+    const { rerender } = renderAt(<GameActions />);
+    expect(screen.queryByRole('button', { name: 'Waiting for seat' })).not.toBeInTheDocument();
+
+    await insertPlayer(game._id, { userId: 'p1' });
+    rerender(<GameActions />);
+
+    const button = screen.getByRole('button', { name: 'Waiting for seat' });
+    expect(button).toBeDisabled();
+    expect(button).toHaveClass('cursor-not-allowed', 'opacity-45');
+    expect(screen.queryByRole('link', { name: 'Join game' })).not.toBeInTheDocument();
+  });
+
+  it('does not tell a seated player at a full lobby to wait', async () => {
+    const game = await openLobby({ ownerId: 'them', seated: true, max_player: 2 });
+    await insertPlayer(game._id, { userId: 'p0' });
+
+    renderAt(<GameActions />);
+
+    expect(screen.queryByRole('button', { name: 'Waiting for seat' })).not.toBeInTheDocument();
+  });
+
   it('offers no seat once the game has started', async () => {
-    await openLobby({ ownerId: 'them', started: true });
+    const game = await openLobby({ ownerId: 'them', started: true, max_player: 1 });
+    await insertPlayer(game._id, { userId: 'p0' });
 
     renderAt(<GameActions />);
 
     expect(screen.queryByRole('link', { name: 'Join game' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Waiting for seat' })).not.toBeInTheDocument();
   });
 
   it.each([
-    ['the owner', { ownerId: 'me', seated: true }, 'Cancel game', ['Leave game', 'Join game']],
+    ['the owner', { ownerId: 'me', seated: true }, 'Cancel game', ['Give up seat', 'Join game']],
     [
       'a seated player',
       { ownerId: 'them', seated: true },
-      'Leave game',
+      'Give up seat',
       ['Cancel game', 'Join game'],
     ],
-    ['an onlooker', { ownerId: 'them' }, 'Join game', ['Cancel game', 'Leave game']],
+    ['an onlooker', { ownerId: 'them' }, 'Join game', ['Cancel game', 'Give up seat']],
   ])('shows %s exactly one action', async (_who, lobby, shown, hidden) => {
     await openLobby(lobby);
 
@@ -135,7 +161,7 @@ describe('GameActions', () => {
 
   it.each([
     ['Join game', 'joinGame'],
-    ['Leave game', 'leaveGame'],
+    ['Give up seat', 'leaveGame'],
     ['Start game', 'startGame'],
   ])('sends %s to the server', async (label, method) => {
     const call = vi.spyOn(Meteor, 'callAsync').mockResolvedValue(undefined);

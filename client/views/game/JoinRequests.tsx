@@ -18,6 +18,7 @@ import { modalAlert } from '../../helper/modalDialogs.ts';
 import { Panel } from '../layout/Panel.tsx';
 import { accountName, UserName } from '../users/UserName.tsx';
 import { useRouteParam } from '../useRouteParam.ts';
+import { Switch } from './Switch.tsx';
 
 // The panel's 24px sides but 16px top and bottom, and a teal edge so it reads as news.
 const STRIP = 'border-teal py-4';
@@ -32,15 +33,6 @@ const GHOST_OFF = 'cursor-not-allowed border border-white/22 bg-transparent text
 const PRIMARY =
   'cursor-pointer border-0 bg-brand text-white hover:bg-[color-mix(in_srgb,var(--color-brand)_88%,white)]';
 const PRIMARY_OFF = 'cursor-not-allowed border-0 bg-brand text-white opacity-45';
-// `relative` keeps the hidden checkbox inside the label, so focusing it scrolls nowhere else.
-const SWITCH =
-  'relative inline-flex h-9 cursor-pointer items-center gap-2.5 text-sm font-semibold text-white';
-// The checkbox is invisible, so the track carries its focus ring.
-const TRACK =
-  'inline-flex h-[22px] w-10 items-center rounded-full p-0.5 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-teal';
-const TRACK_ON = 'justify-end bg-teal';
-const TRACK_OFF = 'justify-start bg-white/22';
-const KNOB = 'size-[18px] rounded-full bg-white';
 
 interface RowProps {
   request: JoinRequestDoc;
@@ -123,19 +115,9 @@ export function JoinRequests() {
         ))}
       </ul>
       <div className="mt-3 flex justify-center">
-        <label className={SWITCH}>
-          <input
-            type="checkbox"
-            role="switch"
-            className="peer sr-only"
-            checked={stopRequests}
-            onChange={(event) => setStopRequests(event.target.checked)}
-          />
-          <span aria-hidden="true" className={`${TRACK} ${stopRequests ? TRACK_ON : TRACK_OFF}`}>
-            <span className={KNOB} />
-          </span>
+        <Switch checked={stopRequests} onChange={setStopRequests}>
           Disable join requests
-        </label>
+        </Switch>
       </div>
     </Panel>
   );

@@ -20,6 +20,7 @@ const BTN_LG = `${BTN} h-12 w-full text-base`;
 const BTN_MD = `${BTN} h-10 text-sm`;
 const PRIMARY =
   'bg-brand text-white hover:bg-[color-mix(in_srgb,var(--color-brand)_88%,white)] hover:text-white';
+const PRIMARY_OFF = 'cursor-not-allowed border-0 bg-brand text-white opacity-45';
 const DANGER =
   'bg-danger text-white hover:bg-[color-mix(in_srgb,var(--color-danger)_88%,white)] hover:text-white';
 const GHOST = 'border border-white/22 text-white hover:border-white/40 hover:bg-raised';
@@ -65,6 +66,8 @@ export function GameActions() {
   // Join hides for the same reasons `joinGame` refuses — a started game, and a board with
   // no seat left — so the panel never offers a click the server answers with a 403.
   const canJoin = !inGame && !game.started && playerCnt < game.max_player;
+  // A full lobby says so, in the words of the board's own join box.
+  const noSeat = !inGame && !game.started && playerCnt >= game.max_player;
 
   const act = (run: () => Promise<unknown>) => (event: MouseEvent) => {
     event.preventDefault();
@@ -104,6 +107,11 @@ export function GameActions() {
             Join game
           </a>
         )}
+        {noSeat && (
+          <button type="button" className={`${BTN_LG} ${PRIMARY_OFF}`} disabled>
+            Waiting for seat
+          </button>
+        )}
         {playerCnt >= 1 && ownGame && (
           // `start` is contract: the browser journey clicks `a.start`.
           <a
@@ -129,7 +137,7 @@ export function GameActions() {
               href="#"
               onClick={act(() => leaveGame({ gameId: game._id }))}
             >
-              Leave game
+              Give up seat
             </a>
           )
         )}

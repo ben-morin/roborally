@@ -6,6 +6,7 @@ import { cleanup, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SelectedBoard } from '../../client/views/game/SelectedBoard.tsx';
+import { Games } from '../../collections/games.ts';
 import { insertGame } from '../helpers/fixtures.js';
 import { loginAs, resetFakeCollections } from '../setup.js';
 import { navigations_, renderAt, resetRouter, setRoute } from '../helpers/router.tsx';
@@ -68,6 +69,20 @@ describe('SelectedBoard', () => {
     const preview = container.querySelector<HTMLElement>('.selected-board .board-thumbnail');
     expect(preview).toHaveStyle({ width: '264px', height: '616px' });
     expect(preview?.style.getPropertyValue('--tile-size')).toBe('22px');
+  });
+
+  // `default` has eight start squares.
+  it('draws only the seats the game has, and every one again once the number goes up', async () => {
+    const game = await openLobby({ max_player: 4 });
+    const { container, rerender } = renderAt(<SelectedBoard />);
+    const starts = () => container.querySelectorAll('.selected-board img[src="/start.png"]');
+
+    expect(starts()).toHaveLength(4);
+
+    await Games.updateAsync(game._id, { $set: { seatCap: 8, max_player: 8 } });
+    rerender(<SelectedBoard />);
+
+    expect(starts()).toHaveLength(8);
   });
 
   it('names the board under the panel heading, above the rule, not in the preview', async () => {

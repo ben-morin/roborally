@@ -52,7 +52,15 @@ export function SelectedBoard() {
       {/* clear: both, because the panel above it ends in floated captions of its own. As
           wide as the board, so its two floated captions sit under the board's corners. */}
       <div className={`selected-board mx-auto w-fit ${PREVIEW}`} style={{ clear: 'both' }}>
-        {board && <Thumbnail board={board} tileSize={lobbyTileSize(board)} showTitle={false} />}
+        {/* Only the seats the game has: a new number redraws the preview for everybody. */}
+        {board && game && (
+          <Thumbnail
+            board={board}
+            tileSize={lobbyTileSize(board)}
+            showTitle={false}
+            showStart={game.max_player}
+          />
+        )}
       </div>
       {game && game.userId === userId && (
         // The captions inside .selected-board float, so this row has to clear them; the

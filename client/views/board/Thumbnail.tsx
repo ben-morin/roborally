@@ -17,6 +17,9 @@ export interface ThumbnailProps {
   tileSize?: number;
   // The lobby names the board in its panel heading instead.
   showTitle?: boolean;
+  // How many start squares to draw. The board's own number unless the lobby passes the
+  // game's seats.
+  showStart?: number;
   // 'selected' on the board-select grid, empty everywhere else.
   extraClass?: string;
 }
@@ -25,6 +28,7 @@ export function Thumbnail({
   board,
   tileSize = PREVIEW_TILE_SIZE,
   showTitle = true,
+  showStart,
   extraClass = '',
 }: ThumbnailProps) {
   if (!board) return null;
@@ -42,7 +46,7 @@ export function Thumbnail({
       {/* The id is the board name: the board-select click handler and the browser journey
           both read the selection off it. */}
       <div className={`pointer board-thumbnail ${extraClass}`.trim()} id={board.name} style={size}>
-        <Tiles rows={board.tiles} showStart={board.max_player} />
+        <Tiles rows={board.tiles} showStart={showStart ?? board.max_player} />
       </div>
       {board.missing ? (
         <span className="checkpoints">Not in the catalog</span>

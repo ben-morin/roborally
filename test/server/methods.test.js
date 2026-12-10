@@ -75,6 +75,8 @@ describe('method registration', () => {
       'selectCard',
       'selectRespawnDirection',
       'selectRespawnPosition',
+      'setJoinRequests',
+      'setMaxPlayers',
       'setTimedRounds',
       'startGame',
       'togglePowerDown',
@@ -818,6 +820,37 @@ describe('selectBoard', () => {
     expect(await messages(gameId)).toEqual(['Ben selected board checkmate']);
   });
 
+  // `test` seats 4 and every board on the page seats 8.
+  it("keeps the owner's lower number on a board that seats more", async () => {
+    const owner = await loginAs();
+    const gameId = await Games.insertAsync({
+      boardName: 'default',
+      userId: owner._id,
+      seatCap: 4,
+      max_player: 4,
+    });
+
+    await call('selectBoard', { boardName: 'checkmate', gameId });
+
+    expect(await Games.findOneAsync(gameId)).toMatchObject({ seatCap: 4, max_player: 4 });
+  });
+
+  it("gives the owner's number back after a board that seats fewer", async () => {
+    const owner = await loginAs();
+    const gameId = await Games.insertAsync({
+      boardName: 'default',
+      userId: owner._id,
+      seatCap: 6,
+      max_player: 6,
+    });
+
+    await call('selectBoard', { boardName: 'test', gameId });
+    expect(await Games.findOneAsync(gameId)).toMatchObject({ seatCap: 6, max_player: 4 });
+
+    await call('selectBoard', { boardName: 'checkmate', gameId });
+    expect(await Games.findOneAsync(gameId)).toMatchObject({ seatCap: 6, max_player: 6 });
+  });
+
   it('refuses a caller who does not own the game, and a game already started', async () => {
     const owner = await loginAs();
     const gameId = await Games.insertAsync({ boardName: 'default', userId: owner._id });
@@ -997,6 +1030,245 @@ describe('setTimedRounds', () => {
   });
 });
 
+describe('setMaxPlayers', () => {
+  // A lobby on `default` (1 to 8), the caller its owner, with `seated` players in it.
+  async function lobby(overrides = {}, seated = 0) {
+    await loginAs({ _id: 'ben', profile: { name: 'Ben' } });
+    const gameId = await Games.insertAsync({
+      boardName: 'default',
+      userId: 'ben',
+      started: false,
+      max_player: 8,
+      ...overrides,
+    });
+    for (let i = 0; i < seated; i++) {
+      await Players.insertAsync({
+        gameId,
+        userId: `u${i}`,
+        name: `u${i}`,
+        position: { x: 0, y: 0 },
+      });
+    }
+    return gameId;
+  }
+  const seats = async (gameId) => {
+    const { seatCap, max_player } = await Games.findOneAsync(gameId);
+    return { seatCap, max_player };
+  };
+
+  it('refuses an anonymous caller and an unknown game', async () => {
+    const gameId = await lobby();
+
+    logout();
+    await expect(call('setMaxPlayers', { gameId, maxPlayers: 4 })).rejects.toMatchObject({
+      error: 401,
+    });
+    await loginAs();
+    await expect(call('setMaxPlayers', { gameId: 'nope', maxPlayers: 4 })).rejects.toMatchObject({
+      error: 404,
+    });
+  });
+
+  it('refuses a caller who does not own the game, and a game already started', async () => {
+    const gameId = await lobby();
+    const started = await lobby({ started: true });
+
+    await loginAs();
+    await expect(call('setMaxPlayers', { gameId, maxPlayers: 4 })).rejects.toMatchObject({
+      error: 403,
+      reason: 'Only the owner can change the game options.',
+    });
+
+    await loginAs('ben');
+    await expect(call('setMaxPlayers', { gameId: started, maxPlayers: 4 })).rejects.toMatchObject({
+      error: 409,
+      reason: 'Game already started.',
+    });
+    expect(await seats(gameId)).toEqual({ seatCap: undefined, max_player: 8 });
+    expect(await seats(started)).toEqual({ seatCap: undefined, max_player: 8 });
+    expect(await messages()).toEqual([]);
+  });
+
+  it('refuses a board the catalog lost', async () => {
+    const gameId = await lobby({ boardName: 'gone_board' });
+
+    await expect(call('setMaxPlayers', { gameId, maxPlayers: 4 })).rejects.toMatchObject({
+      error: 409,
+      reason: 'Board not available',
+    });
+    expect(await messages(gameId)).toEqual([]);
+  });
+
+  it.each([0, 9, 2.5, -1])('refuses %s seats on a board of 1 to 8', async (maxPlayers) => {
+    const gameId = await lobby();
+
+    await expect(call('setMaxPlayers', { gameId, maxPlayers })).rejects.toMatchObject({
+      error: 400,
+      reason: 'Max players must be 1 to 8.',
+    });
+    expect(await seats(gameId)).toEqual({ seatCap: undefined, max_player: 8 });
+    expect(await messages(gameId)).toEqual([]);
+  });
+
+  it('refuses fewer seats than there are players seated', async () => {
+    const gameId = await lobby({}, 3);
+
+    await expect(call('setMaxPlayers', { gameId, maxPlayers: 2 })).rejects.toMatchObject({
+      error: 403,
+      reason: '3 players are seated.',
+    });
+    expect(await seats(gameId)).toEqual({ seatCap: undefined, max_player: 8 });
+    expect(await messages(gameId)).toEqual([]);
+  });
+
+  it('writes the number into both fields, as low as the seated count, a chat line each', async () => {
+    const gameId = await lobby({}, 3);
+
+    await call('setMaxPlayers', { gameId, maxPlayers: 3 });
+    expect(await seats(gameId)).toEqual({ seatCap: 3, max_player: 3 });
+
+    await call('setMaxPlayers', { gameId, maxPlayers: 5 });
+    expect(await seats(gameId)).toEqual({ seatCap: 5, max_player: 5 });
+
+    expect(await messages(gameId)).toEqual(['Ben set the seats to 3', 'Ben set the seats to 5']);
+  });
+
+  // Bounded by `max_player` instead, a number once lowered could never go up again.
+  it("raises the number again up to the board's own maximum", async () => {
+    const gameId = await lobby({ seatCap: 4, max_player: 4 });
+
+    await call('setMaxPlayers', { gameId, maxPlayers: 8 });
+
+    expect(await seats(gameId)).toEqual({ seatCap: 8, max_player: 8 });
+  });
+
+  it("bounds the number by the game's board", async () => {
+    const gameId = await lobby({ boardName: 'test', max_player: 4 });
+
+    await expect(call('setMaxPlayers', { gameId, maxPlayers: 5 })).rejects.toMatchObject({
+      error: 400,
+      reason: 'Max players must be 1 to 4.',
+    });
+  });
+
+  it('writes nothing and says nothing when the number is the one the owner set', async () => {
+    const gameId = await lobby({ seatCap: 4, max_player: 4 });
+    const update = vi.spyOn(Games, 'updateAsync');
+
+    await call('setMaxPlayers', { gameId, maxPlayers: 4 });
+
+    expect(update).not.toHaveBeenCalled();
+    expect(await messages(gameId)).toEqual([]);
+  });
+
+  // `max_player` already reads the number in both cases, but the owner never set it.
+  it.each([
+    ['the board’s own number', {}, 8],
+    ['a smaller board’s number', { seatCap: 6, max_player: 4, boardName: 'test' }, 4],
+  ])('judges "unchanged" on seatCap, not max_player: %s', async (_, overrides, maxPlayers) => {
+    const gameId = await lobby(overrides);
+
+    await call('setMaxPlayers', { gameId, maxPlayers });
+
+    expect(await seats(gameId)).toEqual({ seatCap: maxPlayers, max_player: maxPlayers });
+    expect(await messages(gameId)).toEqual([`Ben set the seats to ${maxPlayers}`]);
+  });
+});
+
+describe('setJoinRequests', () => {
+  async function lobby(overrides = {}) {
+    const owner = await loginAs({ _id: 'olga', profile: { name: 'olga' } });
+    return Games.insertAsync({
+      boardName: 'default',
+      userId: owner._id,
+      started: false,
+      ...overrides,
+    });
+  }
+  const closed = async (gameId) => (await Games.findOneAsync(gameId)).joinRequestsClosed;
+
+  it('refuses an anonymous caller and an unknown game', async () => {
+    const gameId = await lobby();
+
+    logout();
+    await expect(call('setJoinRequests', { gameId, closed: true })).rejects.toMatchObject({
+      error: 401,
+    });
+    await loginAs();
+    await expect(call('setJoinRequests', { gameId: 'nope', closed: true })).rejects.toMatchObject({
+      error: 404,
+    });
+  });
+
+  // After the start the owner's strip has the one switch, and it only closes.
+  it('refuses a caller who does not own the game, and a game already started', async () => {
+    const gameId = await lobby();
+    const started = await lobby({ started: true });
+
+    await loginAs();
+    await expect(call('setJoinRequests', { gameId, closed: true })).rejects.toMatchObject({
+      error: 403,
+      reason: 'Only the owner can change the game options.',
+    });
+
+    await loginAs('olga');
+    await expect(call('setJoinRequests', { gameId: started, closed: true })).rejects.toMatchObject({
+      error: 409,
+      reason: 'Game already started.',
+    });
+    expect(await closed(gameId)).toBeUndefined();
+    expect(await closed(started)).toBeUndefined();
+    expect(await messages()).toEqual([]);
+  });
+
+  it('turns requests off and on again, a chat line each', async () => {
+    const gameId = await lobby();
+
+    await call('setJoinRequests', { gameId, closed: true });
+    expect(await closed(gameId)).toBe(true);
+
+    await call('setJoinRequests', { gameId, closed: false });
+    expect(await closed(gameId)).toBe(false);
+
+    expect(await messages(gameId)).toEqual([
+      'olga disabled join requests',
+      'olga allowed join requests',
+    ]);
+  });
+
+  // Absent is open, so allowing a game that never had the field changes nothing.
+  it.each([
+    [{}, false],
+    [{ joinRequestsClosed: false }, false],
+    [{ joinRequestsClosed: true }, true],
+  ])('writes nothing and says nothing when it is already so (%o)', async (overrides, value) => {
+    const gameId = await lobby(overrides);
+    const update = vi.spyOn(Games, 'updateAsync');
+
+    await call('setJoinRequests', { gameId, closed: value });
+
+    expect(update).not.toHaveBeenCalled();
+    expect(await messages(gameId)).toEqual([]);
+  });
+
+  it('keeps a game closed in the lobby closed to requests once it has started', async () => {
+    const gameId = await lobby({ gamePhase: GameState.PHASE.IDLE });
+    await call('setJoinRequests', { gameId, closed: true });
+    // What the claim that starts the game writes; it leaves the field alone.
+    await Games.updateAsync(gameId, {
+      $set: { started: true, gamePhase: GameState.PHASE.PROGRAM, max_player: 8, deckSize: 84 },
+    });
+    await insertPlayer(gameId, { userId: 'olga', name: 'olga', robotId: '0' });
+
+    await loginAs({ _id: 'gus', profile: { name: 'gus' } });
+    await expect(call('requestJoin', { gameId })).rejects.toMatchObject({
+      error: 409,
+      reason: 'Join requests are disabled.',
+    });
+    expect(await JoinRequests.find({ gameId }).countAsync()).toBe(0);
+  });
+});
+
 describe('startGame', () => {
   it('refuses to start with more players than the board seats', async () => {
     const user = await loginAs();
@@ -1101,6 +1373,36 @@ describe('startGame', () => {
       error: 403,
       reason: 'Too many players for a deck.',
     });
+  });
+
+  // A board change racing setMaxPlayers can leave `max_player` above the start points; the
+  // loop over them would throw past the last one. `test` has four.
+  it('refuses more players than the board has start points', async () => {
+    const nextPhase = vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue();
+    const user = await loginAs();
+    const gameId = await Games.insertAsync({
+      userId: user._id,
+      boardName: 'test',
+      min_player: 1,
+      max_player: 8,
+    });
+    for (let i = 0; i < 5; i++) {
+      await Players.insertAsync({
+        gameId,
+        userId: `u${i}`,
+        name: `u${i}`,
+        position: { x: -1, y: -1 },
+      });
+    }
+
+    await expect(call('startGame', { gameId: gameId })).rejects.toMatchObject({
+      error: 403,
+      reason: 'Too many players for the board.',
+    });
+    expect(nextPhase).not.toHaveBeenCalled();
+    expect((await Players.find({ gameId }).fetchAsync()).map((p) => p.robotId)).toEqual(
+      Array(5).fill(undefined)
+    );
   });
 
   it('refuses an anonymous caller and an unknown game', async () => {
