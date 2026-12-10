@@ -13,7 +13,7 @@ vi.mock('../../client/helper/modalDialogs.ts', () => ({
 }));
 
 import { CardPanel } from '../../client/views/cards/CardPanel.tsx';
-import { modalAlert } from '../../client/helper/modalDialogs.ts';
+import { modalAlert, modalConfirm } from '../../client/helper/modalDialogs.ts';
 import { CardLogic } from '../../both/cardlogic.ts';
 import { RESPAWN_SECONDS } from '../../both/clock.ts';
 import { GameLogic } from '../../both/gamelogic.ts';
@@ -893,6 +893,157 @@ describe('the other players', () => {
     expect(document.querySelectorAll('.other-robot')).toHaveLength(1);
     expect(document.querySelector('.player-robot')).not.toBeInTheDocument();
     expect(document.querySelectorAll('hr.star-well')).toHaveLength(1);
+  });
+});
+
+// The owner removes a player at the moments that player could leave: the program phase of a
+// game that has not ended.
+describe("the owner's X", () => {
+  /** A running game the caller owns and sits in, with spinbot and trundle beside them. */
+  async function ownTable({
+    game = {},
+    me = {},
+    them = {},
+    other = {},
+  }: { game?: Overrides; me?: Overrides; them?: Overrides; other?: Overrides | null } = {}) {
+    const seated = await seat({ game: { userId: 'me', author: 'me', ...game }, player: me });
+    const gameId = seated.game._id;
+    await insertPlayer(gameId, { userId: 'them', name: 'spinbot', robotId: '1', ...them });
+    if (other) {
+      await insertPlayer(gameId, { userId: 'other', name: 'trundle', robotId: '2', ...other });
+    }
+    return seated.game;
+  }
+
+  const xs = () => screen.queryAllByRole('button', { name: /^Remove .* from the game$/ });
+  const removeSpinbot = () => screen.getByRole('button', { name: 'Remove spinbot from the game' });
+
+  it("sits in the corner of every other player's box, live in the program phase", async () => {
+    await ownTable();
+
+    renderAt(<CardPanel />);
+
+    const rows = [...document.querySelectorAll('.other-robot')];
+    expect(rows).toHaveLength(2);
+    expect(xs()).toHaveLength(2);
+    for (const row of rows) {
+      expect(row).toHaveClass('relative');
+      const x = row.querySelector('button[aria-label$="from the game"]');
+      expect(x).toHaveClass('absolute', 'top-1.5', 'right-1.5', 'cursor-pointer', 'text-white/50');
+      expect(x).toBeEnabled();
+      expect(x?.querySelector('[data-icon="x"]')).toBeInTheDocument();
+    }
+    expect(removeSpinbot()).toHaveAttribute('title', 'Remove spinbot');
+    expect(document.querySelector('.player-robot button[aria-label$="from the game"]')).toBeNull();
+  });
+
+  it('is not there for anybody but the owner', async () => {
+    await ownTable({ game: { userId: 'them', author: 'them' } });
+
+    renderAt(<CardPanel />);
+
+    expect(xs()).toHaveLength(0);
+  });
+
+  it('is never on a player out of lives', async () => {
+    await ownTable({ them: { lives: 0 } });
+
+    renderAt(<CardPanel />);
+
+    expect(xs().map((x) => x.getAttribute('aria-label'))).toEqual(['Remove trundle from the game']);
+  });
+
+  it('is gone once the game has ended', async () => {
+    await ownTable({ game: { gamePhase: GameState.PHASE.ENDED } });
+
+    renderAt(<CardPanel />);
+
+    expect(xs()).toHaveLength(0);
+  });
+
+  it.each([
+    ['dealing', { gamePhase: GameState.PHASE.DEAL }],
+    ['playing', { gamePhase: GameState.PHASE.PLAY }],
+    [
+      'respawning',
+      {
+        gamePhase: GameState.PHASE.RESPAWN,
+        respawnPhase: GameState.RESPAWN_PHASE.CHOOSE_POSITION,
+        respawnUserId: 'them',
+      },
+    ],
+  ])('is off while %s, with the reason in its title', async (_phase, game) => {
+    await ownTable({ game });
+
+    renderAt(<CardPanel />);
+
+    expect(xs()).toHaveLength(2);
+    for (const x of xs()) {
+      expect(x).toBeDisabled();
+      expect(x).toHaveAttribute('title', 'You can only remove a player during the program phase');
+      expect(x).toHaveClass('cursor-not-allowed', 'text-white/20');
+      expect(x.className).not.toMatch(/disabled|cursor-pointer|text-white\/50/);
+    }
+  });
+
+  it('asks first, and Cancel sends nothing', async () => {
+    const call = vi.spyOn(Meteor, 'callAsync').mockResolvedValue(undefined);
+    vi.mocked(modalConfirm).mockResolvedValueOnce(false);
+    await ownTable();
+    renderAt(<CardPanel />);
+
+    fireEvent.click(removeSpinbot());
+
+    await vi.waitFor(() => {
+      expect(modalConfirm).toHaveBeenCalledWith('Remove spinbot from the game?');
+      expect(removeSpinbot()).toBeEnabled();
+    });
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it('sends the removal after Ok', async () => {
+    const call = vi.spyOn(Meteor, 'callAsync').mockResolvedValue(undefined);
+    const game = await ownTable();
+    renderAt(<CardPanel />);
+
+    fireEvent.click(removeSpinbot());
+
+    await vi.waitFor(() =>
+      expect(call).toHaveBeenCalledWith('dismissPlayer', { gameId: game._id, userId: 'them' })
+    );
+  });
+
+  // Counted by lives, as the server counts: an eliminated player keeps a row.
+  it.each([
+    ['one other player', { other: null }],
+    ['the third out of lives', { other: { lives: 0 } }],
+    ['the owner out of lives', { me: { lives: 0 } }],
+  ])('warns that nobody wins when the removal leaves one living player: %s', async (_c, table) => {
+    vi.spyOn(Meteor, 'callAsync').mockResolvedValue(undefined);
+    await ownTable(table);
+    renderAt(<CardPanel />);
+
+    fireEvent.click(removeSpinbot());
+
+    await vi.waitFor(() =>
+      expect(modalConfirm).toHaveBeenCalledWith('Remove spinbot from the game? Nobody wins.')
+    );
+  });
+
+  it('shows a refusal as the server worded it', async () => {
+    vi.spyOn(Meteor, 'callAsync').mockRejectedValueOnce({
+      reason: 'You can only remove a player during the program phase',
+    });
+    await ownTable();
+    renderAt(<CardPanel />);
+
+    fireEvent.click(removeSpinbot());
+
+    await vi.waitFor(() =>
+      expect(modalAlert).toHaveBeenCalledWith(
+        'You can only remove a player during the program phase'
+      )
+    );
   });
 });
 

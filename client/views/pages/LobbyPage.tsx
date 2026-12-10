@@ -19,6 +19,8 @@ import { useRouteParam } from '../useRouteParam.ts';
 export function LobbyPage() {
   const gameId = useRouteParam('_id');
   useSubscribe('games');
+  // The reader's own row tells `GameActions` the owner removed them.
+  useSubscribe(gameId ? 'joinRequests' : undefined, gameId);
   const started = useTracker(() => Boolean(gameId && Games.findOne(gameId)?.started), [gameId]);
 
   if (started && gameId) return <Navigate to={paths.board(gameId)} replace />;

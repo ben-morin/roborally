@@ -64,6 +64,7 @@ describe('method registration', () => {
       'createGame',
       'deselectAllCards',
       'deselectCard',
+      'dismissPlayer',
       'isAdmin',
       'isEmailAvailable',
       'joinGame',
@@ -2122,6 +2123,283 @@ describe('the owner hands a started game on', () => {
 
     expect(await Games.findOneAsync(game._id)).toMatchObject({ userId: 'olga', author: 'olga' });
     expect(await messages(game._id)).toEqual(['bob left the game']);
+  });
+});
+
+// The owner removes another player: that player's leave, at the moments they could have left,
+// with an ending of its own, and a dismissed row that keeps them out of the game.
+describe('dismissPlayer', () => {
+  const { APPROVED, DISMISSED } = JOIN_REQUEST_STATUS;
+  const as = (name) => loginAs({ _id: name, profile: { name } });
+  const dismiss = (gameId, userId) => call('dismissPlayer', { gameId, userId });
+  const requestOf = (gameId, userId) => JoinRequests.findOneAsync(joinRequestId(gameId, userId));
+  const seatOf = (gameId, userId) => Players.findOneAsync({ gameId, userId });
+
+  // olga owns it on robot 0, bob holds robot 1 and cat robot 2; `cat: null` leaves cat out.
+  // The caller is olga.
+  async function ownedGame({ game: gameFields = {}, olga = {}, bob = {}, cat = {} } = {}) {
+    for (const name of ['bob', 'cat']) await as(name);
+    await as('olga');
+    const game = await insertGame({ userId: 'olga', author: 'olga', deckSize: 84, ...gameFields });
+    await insertPlayer(game._id, { userId: 'olga', name: 'olga', robotId: '0', ...olga });
+    await insertPlayer(game._id, { userId: 'bob', name: 'bob', robotId: '1', ...bob });
+    if (cat) await insertPlayer(game._id, { userId: 'cat', name: 'cat', robotId: '2', ...cat });
+    return game;
+  }
+
+  // A refusal writes nothing at all.
+  async function expectUnchanged(game) {
+    expect(await Games.findOneAsync(game._id)).toEqual(game);
+    expect(await Players.find({ gameId: game._id }).countAsync()).toBe(3);
+    expect(await JoinRequests.find().countAsync()).toBe(0);
+    expect(await messages(game._id)).toEqual([]);
+  }
+
+  describe('refuses', () => {
+    it('an anonymous caller and an unknown game', async () => {
+      logout();
+      await expect(dismiss('nope', 'bob')).rejects.toMatchObject({ error: 401 });
+      await as('olga');
+      await expect(dismiss('nope', 'bob')).rejects.toMatchObject({
+        error: 404,
+        reason: 'Game id not found!',
+      });
+    });
+
+    it('anybody but the owner', async () => {
+      const game = await ownedGame();
+      await as('bob');
+
+      await expect(dismiss(game._id, 'cat')).rejects.toMatchObject({
+        error: 403,
+        reason: 'Only the owner can remove a player.',
+      });
+      await expectUnchanged(game);
+    });
+
+    it("the owner's own seat", async () => {
+      const game = await ownedGame();
+
+      await expect(dismiss(game._id, 'olga')).rejects.toMatchObject({
+        error: 403,
+        reason: 'The owner cannot be removed.',
+      });
+      await expectUnchanged(game);
+    });
+
+    it('a user with no seat', async () => {
+      const game = await ownedGame();
+
+      await expect(dismiss(game._id, 'gus')).rejects.toMatchObject({
+        error: 404,
+        reason: 'That player is not in this game.',
+      });
+      await expectUnchanged(game);
+    });
+
+    // Out already, and the row is that player's game played.
+    it('a player with no lives left', async () => {
+      const game = await ownedGame({ cat: { lives: 0 } });
+
+      await expect(dismiss(game._id, 'cat')).rejects.toMatchObject({
+        error: 403,
+        reason: 'That player has no lives left.',
+      });
+      await expectUnchanged(game);
+    });
+
+    it('a game that is over', async () => {
+      const game = await ownedGame({
+        game: { gamePhase: GameState.PHASE.ENDED, winner: 'Nobody', stopped: 1 },
+      });
+
+      await expect(dismiss(game._id, 'cat')).rejects.toMatchObject({
+        error: 409,
+        reason: 'Game is over.',
+      });
+      await expectUnchanged(game);
+    });
+
+    // When that player could not leave either.
+    it.each([GameState.PHASE.DEAL, GameState.PHASE.PLAY, GameState.PHASE.RESPAWN])(
+      'a started game outside the program phase (%s)',
+      async (gamePhase) => {
+        const game = await ownedGame({ game: { gamePhase } });
+
+        await expect(dismiss(game._id, 'cat')).rejects.toMatchObject({
+          error: 403,
+          reason: 'You can only remove a player during the program phase',
+        });
+        await expectUnchanged(game);
+      }
+    );
+  });
+
+  it('removes a player from the lobby, who cannot join again', async () => {
+    const game = await ownedGame({ game: { started: false, gamePhase: GameState.PHASE.IDLE } });
+    const bob = await seatOf(game._id, 'bob');
+    await insertCards(bob._id, game._id, { userId: 'bob' });
+
+    await dismiss(game._id, 'bob');
+
+    expect(await seatOf(game._id, 'bob')).toBeUndefined();
+    expect(await Cards.find({ gameId: game._id, userId: 'bob' }).countAsync()).toBe(0);
+    expect(await messages(game._id)).toEqual(['olga removed bob from the game']);
+    // Every required field, so the validator takes the upsert's insert.
+    expect(await requestOf(game._id, 'bob')).toEqual({
+      _id: `${game._id}:bob`,
+      gameId: game._id,
+      userId: 'bob',
+      name: 'bob',
+      status: DISMISSED,
+      askedAt: expect.any(Number),
+      answeredAt: expect.any(Number),
+    });
+    // Nothing ends in a lobby, and the owner stays the owner.
+    expect(await Games.findOneAsync(game._id)).toEqual(game);
+
+    await as('bob');
+    await expect(call('joinGame', { gameId: game._id })).rejects.toMatchObject({
+      error: 403,
+      reason: 'The owner removed you from this game.',
+    });
+    expect(await seatOf(game._id, 'bob')).toBeUndefined();
+  });
+
+  it("names the account's current name, in the chat and on the row", async () => {
+    const game = await ownedGame({ game: { started: false, gamePhase: GameState.PHASE.IDLE } });
+    await Meteor.users.updateAsync('bob', { $set: { 'profile.name': 'Bobby' } });
+
+    await dismiss(game._id, 'bob');
+
+    expect(await messages(game._id)).toEqual(['olga removed Bobby from the game']);
+    expect((await requestOf(game._id, 'bob')).name).toBe('Bobby');
+  });
+
+  it('returns the cards and drives the turn on when the removed player was the last one owing', async () => {
+    const nextPhase = vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue();
+    const game = await ownedGame({ olga: { submitted: true }, bob: { submitted: true } });
+    const cat = await seatOf(game._id, 'cat');
+    await insertCards(cat._id, game._id, {
+      userId: 'cat',
+      handCards: [11, 12],
+      chosenCards: [20, CardLogic.EMPTY, CardLogic.EMPTY, CardLogic.EMPTY, CardLogic.EMPTY],
+    });
+    await insertDeck(game._id, { cards: [1] });
+
+    await dismiss(game._id, 'cat');
+
+    const deck = await Decks.findOneAsync({ gameId: game._id });
+    expect([...deck.cards].sort((a, b) => a - b)).toEqual([1, 11, 12, 20]);
+    expect(await Cards.find({ gameId: game._id, userId: 'cat' }).countAsync()).toBe(0);
+    expect(await seatOf(game._id, 'cat')).toBeUndefined();
+    expect(nextPhase).toHaveBeenCalledWith(game._id);
+    const gameDoc = await Games.findOneAsync(game._id);
+    expect(gameDoc).toMatchObject({ timer: -1, userId: 'olga', author: 'olga' });
+    expect(gameDoc.winner).toBeUndefined();
+    expect(await messages(game._id)).toEqual(['olga removed cat from the game']);
+    expect((await requestOf(game._id, 'cat')).status).toBe(DISMISSED);
+  });
+
+  // A removal that gave the win to the one robot left, always the owner's, would let an owner
+  // take a ranked win.
+  it('ends a two-player game with no winner and keeps it, where a leave plays on', async () => {
+    const game = await ownedGame({ cat: null });
+
+    await dismiss(game._id, 'bob');
+
+    const gameDoc = await Games.findOneAsync(game._id);
+    expect(gameDoc).toMatchObject({
+      gamePhase: GameState.PHASE.ENDED,
+      winner: 'Nobody',
+      stopped: expect.any(Number),
+      timer: -1,
+      step: game.step + 1,
+    });
+    expect(gameDoc.winnerUserId).toBeUndefined();
+    expect((await Players.find({ gameId: game._id }).fetchAsync()).map((p) => p.userId)).toEqual([
+      'olga',
+    ]);
+    expect(await messages(game._id)).toEqual(['olga removed bob from the game']);
+    // A rebuild would have put the owner's seat on the most-played list.
+    expect(await Highscores.find().countAsync()).toBe(0);
+
+    const left = await ownedGame({ cat: null });
+    await as('bob');
+    await call('leaveGame', { gameId: left._id });
+
+    const leftDoc = await Games.findOneAsync(left._id);
+    expect(leftDoc.gamePhase).toBe(GameState.PHASE.PROGRAM);
+    expect(leftDoc.winner).toBeUndefined();
+  });
+
+  // Counted by lives: the eliminated player keeps a row, and the owner would win a moment later
+  // as the last robot standing.
+  it('ends the game when the one other living player goes, an eliminated one still seated', async () => {
+    const nextPhase = vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue();
+    const game = await ownedGame({ olga: { submitted: true }, bob: { lives: 0 } });
+
+    await dismiss(game._id, 'cat');
+
+    const gameDoc = await Games.findOneAsync(game._id);
+    expect(gameDoc).toMatchObject({ gamePhase: GameState.PHASE.ENDED, winner: 'Nobody' });
+    expect(gameDoc.winnerUserId).toBeUndefined();
+    expect(nextPhase).not.toHaveBeenCalled();
+    expect(await Highscores.find().countAsync()).toBe(0);
+    expect((await Players.find({ gameId: game._id }).fetchAsync()).map((p) => p.userId)).toEqual([
+      'olga',
+      'bob',
+    ]);
+  });
+
+  it('keeps a removed player from asking for the seat back', async () => {
+    const game = await ownedGame();
+
+    await dismiss(game._id, 'cat');
+    await as('cat');
+
+    await expect(call('requestJoin', { gameId: game._id })).rejects.toMatchObject({
+      error: 409,
+      reason: 'You already asked to join this game.',
+    });
+    expect((await requestOf(game._id, 'cat')).status).toBe(DISMISSED);
+  });
+
+  // A crash between the deal's seating and its cleanup leaves the approved row; the removal
+  // takes approved rows, and the dismissed one must not go with it.
+  it('turns a leftover approved request into the dismissed row, and keeps it', async () => {
+    const game = await ownedGame();
+    await JoinRequests.insertAsync({
+      _id: joinRequestId(game._id, 'cat'),
+      gameId: game._id,
+      userId: 'cat',
+      name: 'cat',
+      status: APPROVED,
+      askedAt: 1,
+      answeredAt: 2,
+    });
+
+    await dismiss(game._id, 'cat');
+
+    const rows = await JoinRequests.find({ gameId: game._id }).fetchAsync();
+    expect(rows).toMatchObject([{ userId: 'cat', status: DISMISSED }]);
+    expect(rows[0].answeredAt).toBeGreaterThan(2);
+  });
+
+  // So `joinGame` and `requestJoin` never find the user with neither a seat nor the row.
+  it('writes the dismissed row before the seat goes', async () => {
+    const game = await ownedGame();
+    const remove = Players.removeAsync.bind(Players);
+    let rowAtRemoval;
+    vi.spyOn(Players, 'removeAsync').mockImplementation(async (selector) => {
+      rowAtRemoval = await requestOf(game._id, 'cat');
+      return remove(selector);
+    });
+
+    await dismiss(game._id, 'cat');
+
+    expect(rowAtRemoval).toMatchObject({ status: DISMISSED });
+    expect(await seatOf(game._id, 'cat')).toBeUndefined();
   });
 });
 

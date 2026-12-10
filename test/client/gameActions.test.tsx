@@ -15,6 +15,11 @@ vi.mock('../../client/helper/modalDialogs.ts', () => ({
 import { GameActions } from '../../client/views/game/GameActions.tsx';
 import { modalAlert, modalConfirm } from '../../client/helper/modalDialogs.ts';
 import { Games } from '../../collections/games.ts';
+import {
+  JOIN_REQUEST_STATUS,
+  JoinRequests,
+  joinRequestId,
+} from '../../collections/joinRequests.ts';
 import { insertGame, insertPlayer } from '../helpers/fixtures.js';
 import { loginAs, resetFakeCollections } from '../setup.js';
 import { navigations_, renderAt, resetRouter, setRoute } from '../helpers/router.tsx';
@@ -113,6 +118,52 @@ describe('GameActions', () => {
     renderAt(<GameActions />);
 
     expect(screen.queryByRole('button', { name: 'Waiting for seat' })).not.toBeInTheDocument();
+  });
+
+  // `joinGame` refuses a user the owner removed, and the reader is told nothing.
+  it('offers a removed reader neither a seat nor a wait', async () => {
+    const game = await openLobby({ ownerId: 'them', max_player: 2 });
+    await JoinRequests.insertAsync({
+      _id: joinRequestId(game._id, 'me'),
+      gameId: game._id,
+      userId: 'me',
+      name: 'me',
+      status: JOIN_REQUEST_STATUS.DISMISSED,
+      askedAt: 1,
+      answeredAt: 1,
+    });
+    const { rerender } = renderAt(<GameActions />);
+    expect(screen.queryByRole('link', { name: 'Join game' })).not.toBeInTheDocument();
+
+    for (const userId of ['p0', 'p1']) await insertPlayer(game._id, { userId });
+    rerender(<GameActions />);
+
+    expect(screen.queryByRole('button', { name: 'Waiting for seat' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  });
+
+  // Only the reader's own row in this game shuts the door.
+  it("still offers the seat beside somebody else's removal", async () => {
+    const game = await openLobby({ ownerId: 'them' });
+    const other = (await insertGame({ started: false }))!;
+    for (const [gameId, userId] of [
+      [game._id, 'you'],
+      [other._id, 'me'],
+    ]) {
+      await JoinRequests.insertAsync({
+        _id: joinRequestId(gameId, userId),
+        gameId,
+        userId,
+        name: userId,
+        status: JOIN_REQUEST_STATUS.DISMISSED,
+        askedAt: 1,
+        answeredAt: 1,
+      });
+    }
+
+    renderAt(<GameActions />);
+
+    expect(screen.getByRole('link', { name: 'Join game' })).toBeVisible();
   });
 
   it('offers no seat once the game has started', async () => {

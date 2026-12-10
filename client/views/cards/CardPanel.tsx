@@ -1,6 +1,6 @@
 // The card panel on the board page: the phase label and the programming timer, the
 // player's hand and registers, their own status row (an onlooker's box to ask for a seat
-// instead), and one row per other player.
+// instead), and one row per other player, where the owner has an X to remove that player.
 // Replaces the `cards` template. `CardPanel` rather than `Cards` because that is the
 // collection this file reads — the clash `chat` → `ChatPanel` solved at step 5.
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -25,6 +25,7 @@ import type { Game } from '../../../collections/games.ts';
 import { Players } from '../../../collections/players.ts';
 import type { Player, PlayerDoc } from '../../../collections/players.ts';
 import { addUIData } from '../../lib/cardUI.ts';
+import { dismissPrompt, dismissState } from '../../lib/dismiss.ts';
 import {
   countdownState,
   pillUrgent,
@@ -35,6 +36,7 @@ import type { Countdown } from '../../lib/countdown.ts';
 import { firstEmptySlot, nextEmptySlot } from '../../lib/slots.ts';
 import { modalAlert } from '../../helper/modalDialogs.ts';
 import { useRouteParam } from '../useRouteParam.ts';
+import { dismissAsync } from '../game/DismissButton.tsx';
 import { Power } from '../icons/Power.tsx';
 import { Card } from './Card.tsx';
 import type { UICard } from './Card.tsx';
@@ -191,6 +193,11 @@ export function CardPanel({ seatsLoaded = true }: CardPanelProps) {
   // otherwise render as this one's hand.
   const cardDoc = useTracker(() => (gameId ? Cards.findOne({ gameId }) : undefined), [gameId]);
   const playerCnt = useTracker(() => (gameId ? Players.find({ gameId }).count() : 0), [gameId]);
+  // Whether a removal ends the game, as the server counts it.
+  const living = useTracker(
+    () => (gameId ? Players.find({ gameId, lives: { $gt: 0 } }).count() : 0),
+    [gameId]
+  );
   // The game carries the deck it started with; the live count is only the fallback for a
   // game that started before that field existed.
   const deckSize = game?.deckSize ?? CardLogic.deckSizeFor(playerCnt);
@@ -442,17 +449,42 @@ export function CardPanel({ seatsLoaded = true }: CardPanelProps) {
         seatsLoaded && <JoinPanel game={game} userId={userId} />
       )}
       {player && <hr className="star-well mt-7 mb-7" />}
-      {others.map((other) => (
-        <div key={other._id} className="other-robot mt-3 rounded-control bg-raised px-3 py-2.5">
-          <PlayerStatus
-            player={other}
-            game={game}
-            own={false}
-            checkpointCnt={checkpointCnt}
-            deckSize={deckSize}
-          />
-        </div>
-      ))}
+      {others.map((other) => {
+        const dismiss = dismissState({
+          owner: userId !== null && game.userId === userId,
+          own: false,
+          lives: other.lives,
+          started: game.started,
+          ended: game.gamePhase === GameState.PHASE.ENDED,
+          programming: game.gamePhase === GameState.PHASE.PROGRAM,
+        });
+        return (
+          // `relative` holds the owner's X in the box's corner.
+          <div
+            key={other._id}
+            className="other-robot relative mt-3 rounded-control bg-raised px-3 py-2.5"
+          >
+            <PlayerStatus
+              player={other}
+              game={game}
+              own={false}
+              checkpointCnt={checkpointCnt}
+              deckSize={deckSize}
+              onDismiss={
+                dismiss === 'hidden'
+                  ? undefined
+                  : (name) =>
+                      dismissAsync(
+                        game._id,
+                        other.userId,
+                        dismissPrompt(name, game.started, living)
+                      )
+              }
+              dismissOff={dismiss === 'off'}
+            />
+          </div>
+        );
+      })}
     </div>
   );
 }

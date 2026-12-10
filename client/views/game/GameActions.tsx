@@ -8,6 +8,11 @@ import { useNavigate } from 'react-router';
 import { useSubscribe, useTracker } from 'meteor/react-meteor-data';
 import { cancelGame, joinGame, leaveGame, startGame } from '../../../both/methods/games.ts';
 import { Games } from '../../../collections/games.ts';
+import {
+  JOIN_REQUEST_STATUS,
+  JoinRequests,
+  joinRequestId,
+} from '../../../collections/joinRequests.ts';
 import { Players } from '../../../collections/players.ts';
 import { modalAlert, modalConfirm } from '../../helper/modalDialogs.ts';
 import { paths } from '../routes.ts';
@@ -40,6 +45,12 @@ export function GameActions() {
   // Unfiltered on purpose, as the helpers this replaces were: one game's players are what
   // the `players` publication sends, so the local collection is that game's seats.
   const playerCnt = useTracker(() => Players.find().count());
+  // The owner removed this reader, who may not sit down again. LobbyPage subscribes.
+  const removed = useTracker(() => {
+    if (!gameId || !userId) return false;
+    const _id = joinRequestId(gameId, userId);
+    return Boolean(JoinRequests.findOne({ _id, status: JOIN_REQUEST_STATUS.DISMISSED }));
+  }, [gameId, userId]);
 
   // The `gamePageActions.onCreated` autorun. `gameLoaded` is its latch — a game that has
   // not arrived yet must not read as a cancelled one — and `redirected` is its
@@ -63,11 +74,13 @@ export function GameActions() {
 
   const ownGame = game.userId === userId;
   // One action per role: the owner cancels, anyone else seated leaves, a stranger joins.
-  // Join hides for the same reasons `joinGame` refuses — a started game, and a board with
-  // no seat left — so the panel never offers a click the server answers with a 403.
-  const canJoin = !inGame && !game.started && playerCnt < game.max_player;
-  // A full lobby says so, in the words of the board's own join box.
-  const noSeat = !inGame && !game.started && playerCnt >= game.max_player;
+  // Join hides for the same reasons `joinGame` refuses — a started game, a reader the owner
+  // removed, and a board with no seat left — so the panel never offers a click the server
+  // answers with a 403.
+  const canJoin = !inGame && !removed && !game.started && playerCnt < game.max_player;
+  // A full lobby says so, in the words of the board's own join box; a removed reader is told
+  // nothing.
+  const noSeat = !inGame && !removed && !game.started && playerCnt >= game.max_player;
 
   const act = (run: () => Promise<unknown>) => (event: MouseEvent) => {
     event.preventDefault();

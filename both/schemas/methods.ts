@@ -70,6 +70,7 @@ export const schemas = {
   requestJoin: gameIdOnly,
   cancelJoinRequest: gameIdOnly,
   answerJoinRequest: { gameId: String, userId: String, approve: Boolean, stopRequests: Boolean },
+  dismissPlayer: { gameId: String, userId: String },
   playCards: { gameId: String, programRound: Number },
   selectRespawnPosition: { gameId: String, x: Number, y: Number },
   selectRespawnDirection: { gameId: String, direction: Number },

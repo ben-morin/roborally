@@ -1,14 +1,15 @@
 // One player's row on the card panel: robot, name, lives and damage, the next checkpoint,
 // then the five register slots as the rest of the table sees them, the status pill and
-// any option cards. Replaces the `playerStatus` template. `PlayerHeader` and
-// `OptionCards` are exported because the card panel also puts them around the player's
-// own hand, where the template repeated the markup.
+// any option cards, and for the owner an X to remove the player. Replaces the `playerStatus`
+// template. `PlayerHeader` and `OptionCards` are exported because the card panel also puts
+// them around the player's own hand, where the template repeated the markup.
 import { CardLogic } from '../../../both/cardlogic.ts';
 import { GameLogic } from '../../../both/gamelogic.ts';
 import { GameState } from '../../../both/gamestate.ts';
 import type { Game } from '../../../collections/games.ts';
 import type { Player } from '../../../collections/players.ts';
 import { addUIData } from '../../lib/cardUI.ts';
+import { DismissButton } from '../game/DismissButton.tsx';
 import { Heart } from '../icons/Heart.tsx';
 import { Power } from '../icons/Power.tsx';
 import { UserName } from '../users/UserName.tsx';
@@ -128,9 +129,21 @@ export interface PlayerStatusProps {
   checkpointCnt: number;
   // Which deck the card ids index — `addUIData` needs it to name a card's type.
   deckSize: number;
+  // The owner's X in the corner of the row's box, which has to be `relative`; none without it.
+  onDismiss?: (name: string) => Promise<unknown>;
+  // The X is drawn off: outside the moments this player could leave.
+  dismissOff?: boolean;
 }
 
-export function PlayerStatus({ player, game, own, checkpointCnt, deckSize }: PlayerStatusProps) {
+export function PlayerStatus({
+  player,
+  game,
+  own,
+  checkpointCnt,
+  deckSize,
+  onDismiss,
+  dismissOff = false,
+}: PlayerStatusProps) {
   const alive = player.lives > 0;
   const cards = alive ? addUIData(player.cards, false, player.lockedCnt(), false, deckSize) : [];
   const powerDownPlayed = alive && player.powerState === GameLogic.DOWN;
@@ -151,6 +164,15 @@ export function PlayerStatus({ player, game, own, checkpointCnt, deckSize }: Pla
 
   return (
     <>
+      {onDismiss && (
+        <DismissButton
+          className="absolute top-1.5 right-1.5"
+          userId={player.userId}
+          name={player.name}
+          off={dismissOff}
+          onDismiss={onDismiss}
+        />
+      )}
       <PlayerHeader player={player} own={own} checkpointCnt={checkpointCnt} />
       {showRegister && (
         // `smallhand` is contract: the browser journey counts `.player-robot .smallhand
