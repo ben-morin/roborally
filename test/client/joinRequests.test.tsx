@@ -100,6 +100,7 @@ describe('who sees the strip', () => {
     await ask(game._id, 'trundle', 1000, JOIN_REQUEST_STATUS.APPROVED);
     await ask(game._id, 'zoombot', 2000, JOIN_REQUEST_STATUS.DENIED);
     await ask(game._id, 'hulk_x90', 3000, JOIN_REQUEST_STATUS.DISMISSED);
+    await ask(game._id, 'twonky', 3500, JOIN_REQUEST_STATUS.LEFT);
     // The fixture reads the document straight back, so there is always one.
     const other = (await insertGame({ userId: 'me', author: 'me' }))!;
     await ask(other._id, 'spinbot', 4000);
@@ -204,6 +205,25 @@ describe('the answers', () => {
 
     renderAt(<JoinRequests />);
 
+    expect(theSwitch()).not.toBeChecked();
+  });
+
+  // The board page keeps the component mounted while the strip is away, and a request that
+  // arrives later must not find the switch already on.
+  it('puts the switch back to off once no request waits', async () => {
+    const game = await openGame();
+    await ask(game._id, 'trundle', 1000);
+    const { rerender } = renderAt(<JoinRequests />);
+    await userEvent.click(screen.getByText('Disable join requests'));
+    expect(theSwitch()).toBeChecked();
+
+    await JoinRequestRows.removeAsync(joinRequestId(game._id, 'trundle'));
+    rerender(<JoinRequests />);
+    expect(strip()).not.toBeInTheDocument();
+    await ask(game._id, 'zoombot', 2000);
+    rerender(<JoinRequests />);
+
+    expect(strip()).toHaveTextContent('Join requests · 1');
     expect(theSwitch()).not.toBeChecked();
   });
 

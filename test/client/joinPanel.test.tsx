@@ -26,7 +26,7 @@ import { insertGame, insertPlayer } from '../helpers/fixtures.js';
 import { loginAs, logout, resetFakeCollections } from '../setup.js';
 import { renderAt, resetRouter } from '../helpers/router.tsx';
 
-const { PENDING, APPROVED, DENIED, DISMISSED } = JOIN_REQUEST_STATUS;
+const { PENDING, APPROVED, DENIED, DISMISSED, LEFT } = JOIN_REQUEST_STATUS;
 
 beforeEach(async () => {
   resetFakeCollections();
@@ -135,6 +135,7 @@ describe('the states', () => {
   it.each([
     ['denied', DENIED],
     ['dismissed', DISMISSED],
+    ['left', LEFT],
   ])('draws nothing for a %s reader, the rule included', async (_case, status) => {
     const game = await openGame();
     await ask(game._id, 'me', status);

@@ -6,7 +6,7 @@ import { autoSubmitIfTimedOut, forceSubmitStragglersAsync } from '../both/cardlo
 import { clockSeconds, ROUND_SECONDS } from '../both/clock.ts';
 import { GameLogic } from '../both/gamelogic.ts';
 import { GameState } from '../both/gamestate.ts';
-import { removePlayerAsync } from '../both/methods/games.ts';
+import { handOnAsync, removePlayerAsync } from '../both/methods/games.ts';
 import { getUsername } from '../both/permissions.ts';
 import { Games, MAX_RESUME_ATTEMPTS, type Game } from '../collections/games.ts';
 import { Players } from '../collections/players.ts';
@@ -190,8 +190,12 @@ SyncedCron.add({
         const player = await Players.findOneAsync(players[i]._id);
         if (!player) continue;
         // A robot out of lives has played its game to the end: its seat stays, and with it
-        // the game played, unless the whole game goes.
-        if (player.lives <= 0 && !whole) continue;
+        // the game played, unless the whole game goes. An owner gone cannot answer a request,
+        // though, so that owner's game goes on to a living player.
+        if (player.lives <= 0 && !whole) {
+          if (player.userId === live.userId) await handOnAsync(live, player.userId, true);
+          continue;
+        }
         try {
           await removePlayerAsync(
             live,

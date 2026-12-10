@@ -43,18 +43,20 @@ async function openGame({
   gamePhase = GameState.PHASE.PROGRAM,
   started = true,
   seated = false,
+  lives = 3,
   route = '/games/',
   stopped,
 }: {
   gamePhase?: Phase;
   started?: boolean;
   seated?: boolean;
+  lives?: number;
   route?: string;
   stopped?: number;
 } = {}) {
   // The fixture reads the document straight back, so there is always one.
   const game = (await insertGame({ started, gamePhase, stopped }))!;
-  if (seated) await insertPlayer(game._id, { userId: 'me', name: 'me', robotId: '0' });
+  if (seated) await insertPlayer(game._id, { userId: 'me', name: 'me', robotId: '0', lives });
   setRoute(`${route}${game._id}`);
   return game;
 }
@@ -283,6 +285,21 @@ describe('ChatPanel', () => {
       }
     );
 
+    // `leaveGame` refuses a robot out of lives in every phase, so closing is all that is left,
+    // and that is never off.
+    it.each([GameState.PHASE.PROGRAM, GameState.PHASE.PLAY])(
+      'reads Close game for a seated player out of lives in the %s phase, and is enabled',
+      async (gamePhase) => {
+        await openGame({ gamePhase, seated: true, lives: 0 });
+
+        renderAt(<ChatPanel />);
+
+        expect(exitButton()).toHaveTextContent('Close game');
+        expect(exitButton()).toBeEnabled();
+        expect(exitButton()).not.toHaveAttribute('title');
+      }
+    );
+
     it('is enabled again for a game that has not started', async () => {
       await openGame({ gamePhase: GameState.PHASE.PLAY, started: false, seated: true });
 
@@ -341,6 +358,34 @@ describe('ChatPanel', () => {
       expect(call).not.toHaveBeenCalled();
       expect(modalConfirm).not.toHaveBeenCalled();
       expect(navigations_()).toEqual(['/']);
+    });
+
+    it.each([GameState.PHASE.PROGRAM, GameState.PHASE.PLAY])(
+      'closes the game without asking for a player out of lives (%s)',
+      async (gamePhase) => {
+        const call = vi.spyOn(Meteor, 'callAsync').mockResolvedValue(undefined);
+        await openGame({ gamePhase, seated: true, lives: 0 });
+
+        renderAt(<ChatPanel />);
+        await userEvent.click(exitButton()!);
+
+        expect(call).not.toHaveBeenCalled();
+        expect(modalConfirm).not.toHaveBeenCalled();
+        expect(navigations_()).toEqual(['/']);
+      }
+    );
+
+    it('still asks a player with one life left, and leaves', async () => {
+      const call = vi.spyOn(Meteor, 'callAsync').mockResolvedValue(undefined);
+      const game = await openGame({ seated: true, lives: 1 });
+
+      renderAt(<ChatPanel />);
+      expect(exitButton()).toHaveTextContent('Leave game');
+      await userEvent.click(exitButton()!);
+
+      expect(modalConfirm).toHaveBeenCalled();
+      expect(call).toHaveBeenCalledWith('leaveGame', { gameId: game._id });
+      await vi.waitFor(() => expect(navigations_()).toEqual(['/']));
     });
 
     it('closes an ended game without asking', async () => {

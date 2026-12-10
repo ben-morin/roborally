@@ -158,8 +158,8 @@ Meteor.publish('cards', function (gameId: string) {
 });
 
 // A guest's panel counts the pending and approved rows to know whether it may ask, and the
-// chat names who asked and who was let in. A denial is told to nobody, so a denied or
-// dismissed row goes only to its own user and to the owner. The owner is judged once, at
+// chat names who asked and who was let in. A denial is told to nobody, so a denied, dismissed
+// or left row goes only to its own user and to the owner. The owner is judged once, at
 // subscribe: an owner handed the game later gets the extra rows at the next subscribe.
 Meteor.publish('joinRequests', async function (gameId: string) {
   checkArgs({ gameId }, gameIdOnly);

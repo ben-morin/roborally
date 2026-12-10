@@ -2368,6 +2368,31 @@ describe('the deal seats a guest the owner let in', () => {
     expect(await requestsOf(game._id)).toEqual([]);
   });
 
+  // The guest gave the seat up between the read of the approved rows and the seat.
+  it('seats no guest whose request went after the list was read', async () => {
+    const game = await seed();
+    await robot(game._id, 0);
+    await guest(game._id, 'gus');
+    const find = JoinRequests.find.bind(JoinRequests);
+    vi.spyOn(JoinRequests, 'find').mockImplementationOnce((...args) => {
+      const cursor = find(...args);
+      return {
+        fetchAsync: async () => {
+          const rows = await cursor.fetchAsync();
+          await JoinRequests.removeAsync(joinRequestId(game._id, 'gus'));
+          return rows;
+        },
+      };
+    });
+
+    const gameDoc = await deal(game._id);
+
+    expect(gameDoc.gamePhase).toBe(GameState.PHASE.PROGRAM);
+    expect(await seatOf(game._id, 'gus')).toBeUndefined();
+    expect(await Cards.find({ gameId: game._id, userId: 'gus' }).countAsync()).toBe(0);
+    expect(await chatOf(game._id)).not.toContain('gus joined the game');
+  });
+
   it('tells a guest there is no seat left when every robot is taken, and drops the request', async () => {
     const game = await seed({ max_player: 2 });
     await robot(game._id, 0);
@@ -2410,13 +2435,14 @@ describe('the deal seats a guest the owner let in', () => {
     expect(await requestsOf(game._id)).toEqual([]);
   });
 
-  it('leaves pending, denied and dismissed rows where they are', async () => {
+  it('leaves pending, denied, dismissed and left rows where they are', async () => {
     const game = await seed();
     await robot(game._id, 0);
     await guest(game._id, 'gus');
     await guest(game._id, 'pen', { status: 'pending' });
     await guest(game._id, 'den', { status: 'denied' });
     await guest(game._id, 'dis', { status: 'dismissed' });
+    await guest(game._id, 'lef', { status: 'left' });
 
     await deal(game._id);
 
@@ -2424,8 +2450,9 @@ describe('the deal seats a guest the owner let in', () => {
       ['pen', 'pending'],
       ['den', 'denied'],
       ['dis', 'dismissed'],
+      ['lef', 'left'],
     ]);
-    for (const userId of ['pen', 'den', 'dis']) {
+    for (const userId of ['pen', 'den', 'dis', 'lef']) {
       expect(await seatOf(game._id, userId)).toBeUndefined();
     }
   });
@@ -2450,9 +2477,17 @@ describe('the deal seats a guest the owner let in', () => {
     expect(removals).not.toHaveBeenCalled();
   });
 
+  // Written by the claim that opens PROGRAM, from the rows there are then. A replay of the deal
+  // restores the seats but not the game document, so the mark cannot come before that claim.
   describe('the ranked mark', () => {
-    const rankedClaims = (updates) =>
-      updates.mock.calls.filter(([, modifier]) => modifier.$set && 'ranked' in modifier.$set);
+    const rankedWrites = (updates) =>
+      updates.mock.calls
+        .map(([, modifier]) => modifier.$set)
+        .filter(($set) => $set && 'ranked' in $set);
+    const OPENS_PROGRAM = expect.objectContaining({
+      gamePhase: GameState.PHASE.PROGRAM,
+      ranked: true,
+    });
 
     it('marks a solo game ranked when a late robot makes two, and keeps it when that one leaves', async () => {
       const game = await seed({ ranked: false });
@@ -2460,8 +2495,11 @@ describe('the deal seats a guest the owner let in', () => {
       await guest(game._id, 'gus');
       const updates = vi.spyOn(Games, 'updateAsync');
 
-      expect((await deal(game._id)).ranked).toBe(true);
-      expect(rankedClaims(updates)).toHaveLength(1);
+      const gameDoc = await deal(game._id);
+      expect(gameDoc.ranked).toBe(true);
+      // No claim of its own: the two claims of a deal, the second carrying the mark.
+      expect(rankedWrites(updates)).toEqual([OPENS_PROGRAM]);
+      expect(gameDoc.step).toBe(2);
 
       const live = await Games.findOneAsync(game._id);
       await removePlayerAsync(live, await seatOf(game._id, 'gus'), 'gus left the game');
@@ -2469,10 +2507,10 @@ describe('the deal seats a guest the owner let in', () => {
       expect((await Games.findOneAsync(game._id)).ranked).toBe(true);
       // Alone again at the next deal: never turned off.
       expect((await dealAgain(game._id)).ranked).toBe(true);
-      expect(rankedClaims(updates)).toHaveLength(1);
+      expect(rankedWrites(updates)).toEqual([OPENS_PROGRAM]);
     });
 
-    it('takes no claim of its own in a game that is ranked already', async () => {
+    it('writes no mark in a game that is ranked already', async () => {
       const game = await seed({ ranked: true });
       await robot(game._id, 0);
       await robot(game._id, 1);
@@ -2482,9 +2520,38 @@ describe('the deal seats a guest the owner let in', () => {
       const gameDoc = await deal(game._id);
 
       expect(await seatOf(game._id, 'gus')).toBeDefined();
-      expect(rankedClaims(updates)).toEqual([]);
+      expect(rankedWrites(updates)).toEqual([]);
       // The two claims of a deal: the announce, and the one that opens PROGRAM.
       expect(gameDoc.step).toBe(2);
+    });
+
+    it('leaves a solo game unranked when the deal seats nobody', async () => {
+      const game = await seed({ ranked: false });
+      await robot(game._id, 0);
+      await guest(game._id, 'gus', { online: false });
+
+      const gameDoc = await deal(game._id);
+
+      expect(await seatOf(game._id, 'gus')).toBeUndefined();
+      expect(gameDoc).toMatchObject({ gamePhase: GameState.PHASE.PROGRAM, ranked: false });
+    });
+
+    // Another driver took the game during the deal: the lost claim stops it, mark and all.
+    it('writes no mark when the claim that opens PROGRAM is lost', async () => {
+      const game = await seed({ ranked: false });
+      await robot(game._id, 0);
+      await guest(game._id, 'gus');
+      const insert = Cards.insertAsync.bind(Cards);
+      vi.spyOn(Cards, 'insertAsync').mockImplementationOnce(async (doc) => {
+        const id = await insert(doc);
+        await Games.updateAsync(game._id, { $inc: { step: 1 } });
+        return id;
+      });
+
+      const gameDoc = await deal(game._id);
+
+      expect(gameDoc).toMatchObject({ gamePhase: GameState.PHASE.DEAL, ranked: false });
+      expect(await seatOf(game._id, 'gus')).toBeDefined();
     });
 
     it('leaves a game from before the mark without one', async () => {

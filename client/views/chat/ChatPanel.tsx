@@ -56,7 +56,8 @@ export function ChatPanel() {
     [routeGameId]
   );
   const userId = useTracker(() => Meteor.userId());
-  const inGame = useTracker(() => {
+  // The lives of the reader's robot in this room, or null for a reader holding none.
+  const seatLives = useTracker(() => {
     // `{robotId: {$ne: null}}` is Mongo's "neither null nor missing" — a seat taken before
     // the game started has no robot yet. The assertion records that PlayerDoc types
     // `robotId` as an optional string, so the selector type has no way to accept the null.
@@ -65,8 +66,12 @@ export function ChatPanel() {
       userId,
       robotId: { $ne: null },
     } as unknown as Mongo.Selector<PlayerDoc>;
-    return Boolean(Players.findOne(seat));
+    return Players.findOne(seat)?.lives ?? null;
   }, [roomId, userId]);
+  const inGame = seatLives !== null;
+  // Played and lost: `leaveGame` refuses this player in every phase, so closing is all that is
+  // left, as for an onlooker.
+  const outOfLives = seatLives !== null && seatLives <= 0;
 
   const gameEnded = game?.gamePhase === GameState.PHASE.ENDED;
   // `addMessage` refuses a message from this moment on, so the form goes with it.
@@ -100,7 +105,7 @@ export function ChatPanel() {
   async function onExit() {
     // `game!`: holding a robot in this room means the game document is here too. Where it
     // is not, this throws the TypeError the Blaze handler threw.
-    if (inGame && game!.gamePhase !== GameState.PHASE.ENDED) {
+    if (inGame && !outOfLives && game!.gamePhase !== GameState.PHASE.ENDED) {
       if (
         await modalConfirm(
           'If you leave, you will forfeit the game, are you sure you want to give up?'
@@ -123,7 +128,7 @@ export function ChatPanel() {
   // onlooker watching a board they hold no robot on has nothing to forfeit.
   let exitLabel = null;
   let exitDisabled = false;
-  if (gameEnded) {
+  if (gameEnded || outOfLives) {
     exitLabel = 'Close game';
   } else if (inGame) {
     exitLabel = 'Leave game';

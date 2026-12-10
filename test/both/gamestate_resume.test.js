@@ -327,7 +327,8 @@ describe.each(SCENARIOS)('%s', (_name, seed, expectEnd, crashFrom, expectAfterLa
 // rows the seat added, and seats the guest again from the request, which stays until the
 // claim that opens PROGRAM. Seeded at the start of the deal segment, snapshot and all, so
 // every crash point is inside it: `a` and `b` hold last turn's cards, `c` takes start point 2.
-// Solo, `b` is not there and the game started unranked, so the deal also claims the mark.
+// Solo, `b` is not there and the game started unranked, so the claim that opens PROGRAM also
+// writes the mark.
 function seedSeatingDeal({ solo = false } = {}) {
   return async () => {
     stubBoard().startpoints = [0, 1, 2].map((x) => ({ x, y: 5, direction: GameLogic.UP }));
@@ -518,4 +519,34 @@ describe.each([
     expect(await cardsInPlay()).toEqual(everyCard(solo));
     expect(await JoinRequests.find().fetchAsync()).toEqual([]);
   });
+});
+
+// The mark lives on the game document, which a restore does not put back, while the seat that
+// earned it is restored away: a replay that drops the guest must leave the game unranked.
+it('a crash before the claim that opens PROGRAM, replayed after the boot grace with the guest gone, leaves a solo game unranked', async () => {
+  const seed = seedSeatingDeal({ solo: true });
+  const opened = await writeIndexOf(
+    seed,
+    Games,
+    'updateAsync',
+    (_selector, modifier) => modifier.$set?.gamePhase === GameState.PHASE.PROGRAM
+  );
+  const gameId = await reseed(seed);
+  crashAtWrite(opened, 'before');
+  const outcome = await drive(() => GameState.nextGamePhaseAsync(gameId).catch((err) => err));
+  crashAtWrite(null);
+  expect(outcome).toBeInstanceOf(SimulatedCrash);
+  expect(await Players.find({ userId: 'c' }).countAsync()).toBe(1);
+
+  await Meteor.users.updateAsync('c', { $set: { 'status.online': false } });
+  vi.setSystemTime(Date.now() + STALL_MS + 1000);
+  const replays = await resumeStalledTurnsAsync();
+  await drive(() => Promise.all(replays));
+
+  expect(await Games.findOneAsync(gameId)).toMatchObject({
+    gamePhase: GameState.PHASE.PROGRAM,
+    ranked: false,
+  });
+  expect(await Players.find({ gameId }).countAsync()).toBe(1);
+  expect(await cardsInPlay()).toEqual(everyCard(true));
 });

@@ -92,17 +92,28 @@ export function JoinRequests() {
           : null,
       [gameId]
     ) ?? [];
-  // Off until the owner turns it on; a reload sets it back. It rides on every answer, and the
-  // server acts on it only for the answer that leaves no request waiting.
-  const [stopRequests, setStopRequests] = useState(false);
 
   // Hidden for the same reasons `answerJoinRequest` refuses: not the owner, or not running.
   const running = game?.started === true && game.gamePhase !== GameState.PHASE.ENDED;
   if (!game || game.userId !== userId || !running || requests.length === 0) return null;
+  return <Strip gameId={game._id} requests={requests} />;
+}
+
+interface StripProps {
+  gameId: string;
+  requests: JoinRequestDoc[];
+}
+
+// Its own component so the switch goes with the strip: the board page keeps `JoinRequests`
+// mounted, and a request that arrives later must not find the switch still on.
+function Strip({ gameId, requests }: StripProps) {
+  // Off until the owner turns it on; a reload sets it back. It rides on every answer, and the
+  // server acts on it only for the answer that leaves no request waiting.
+  const [stopRequests, setStopRequests] = useState(false);
 
   const answer = (requestUserId: string, approve: boolean) =>
-    answerJoinRequest({ gameId: game._id, userId: requestUserId, approve, stopRequests }).catch(
-      (error) => modalAlert(error.reason)
+    answerJoinRequest({ gameId, userId: requestUserId, approve, stopRequests }).catch((error) =>
+      modalAlert(error.reason)
     );
 
   return (

@@ -45,7 +45,7 @@ export function guestJoinState({
   if (request) {
     if (request.status === PENDING) return 'pending';
     if (request.status === APPROVED) return 'approved';
-    // Denied or dismissed: the door stays shut, and nothing says why.
+    // Denied, dismissed or left: the door stays shut, and nothing says why.
     return 'hidden';
   }
   if (freeSeats <= 0 || !ownerOnline || game.joinRequestsClosed) return 'hidden';

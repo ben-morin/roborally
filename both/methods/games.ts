@@ -157,6 +157,12 @@ export const leaveGame = createMethod({
     const leavingPlayer = await Players.findOneAsync({ gameId: game._id, userId: user._id });
     if (!leavingPlayer) return;
 
+    // Out of lives is a game played and lost: the seat stays to the end, in every phase, and it
+    // is what keeps that user from asking back in with new lives. A lobby player has lives.
+    if (game.started && leavingPlayer.lives <= 0) {
+      throw new Meteor.Error(403, 'A player out of lives cannot leave the game.');
+    }
+
     const running = game.started && game.gamePhase !== GameState.PHASE.ENDED;
     if (running && game.gamePhase !== GameState.PHASE.PROGRAM) {
       throw new Meteor.Error(403, 'You can only leave during the program phase');
@@ -171,7 +177,7 @@ export const leaveGame = createMethod({
 // Every way a seated player goes ends here, so each leaves the game in the same state. A
 // leave never hands out a win: the players who remain play on, down to the last one, who
 // still has to win on the board. A started game nobody remains in ends and is removed.
-// `removed` is the owner's removal, which has an ending of its own: see below.
+// `removed` is the owner's removal, which has a row and an ending of its own: see below.
 export async function removePlayerAsync(
   game: Game,
   player: Player,
@@ -183,6 +189,9 @@ export async function removePlayerAsync(
   if (game.started) {
     const playerCards = await Cards.findOneAsync({ gameId, userId: player.userId });
     if (playerCards) {
+      // The claim on this player: of two removals that read the hand (a leave beside the
+      // owner's X), only the one whose remove took the row goes on.
+      if ((await Cards.removeAsync(playerCards._id)) === 0) return;
       const deck = await Decks.findOneAsync({ gameId });
       if (deck) {
         for (const c of playerCards.handCards) {
@@ -201,18 +210,20 @@ export async function removePlayerAsync(
       await player.discardOptionCardAsync(name);
     }
   }
-  // The deal removes the request of a guest it seats, but a crash can come between the two.
-  // Left behind, that row would seat this player again at the next deal.
-  await JoinRequests.removeAsync({
-    _id: joinRequestId(gameId, player.userId),
-    status: JOIN_REQUEST_STATUS.APPROVED,
-  });
+  // Whoever held a seat in a running game is out of it for good, and so is a player the owner
+  // removed from the lobby. Before the seat goes, so `joinGame` and `requestJoin` never find the
+  // user with neither; after the claim above, so of two removals only the one that goes on writes.
+  const running = game.started && game.gamePhase !== GameState.PHASE.ENDED;
+  if (running || removed) {
+    const { DISMISSED, LEFT } = JOIN_REQUEST_STATUS;
+    await keepOutAsync(gameId, player, removed ? DISMISSED : LEFT);
+  }
   await Cards.removeAsync({ gameId, userId: player.userId });
   await Players.removeAsync({ gameId, userId: player.userId });
   // Before the count: a removal of the last player that runs beside this one then takes it.
   await game.chatAsync(chatLine);
   // A game that is over keeps its winner, whoever leaves it afterwards.
-  if (!game.started || game.gamePhase === GameState.PHASE.ENDED) return;
+  if (!running) return;
   if ((await Players.find({ gameId }).countAsync()) === 0) {
     console.log('Nobody left in the game.');
     // Ended first: its rows cannot go from under a live phase.
@@ -226,13 +237,17 @@ export async function removePlayerAsync(
     await endAfterLeaveAsync(gameId);
     return;
   }
-  // Here and not in leaveGame: the abandoned-game job removes an owner through this too.
-  if (player.userId === game.userId) await handOnAsync(game, player.userId);
-  // Re-read for the phase and `step` of now: the claims below are conditional on them, and
-  // the turn can have moved on, or a removal beside this one taken the game, since `game`.
+  // Re-read for the owner, the phase and `step` of now: the hand-on and the claims below are
+  // judged on them, and a removal beside this one can have taken the game, or handed it to
+  // this very player, since `game`.
   const live = await Games.findOneAsync(gameId);
+  if (!live || live.gamePhase === GameState.PHASE.ENDED) return;
+  // Here and not in leaveGame: the abandoned-game job removes an owner through this too.
+  if (!(await Players.findOneAsync({ gameId, userId: live.userId }))) {
+    await handOnAsync(live, live.userId);
+  }
   // Past PROGRAM the turn has its driver: a claim here would deal in the middle of it.
-  if (live?.gamePhase !== GameState.PHASE.PROGRAM) return;
+  if (live.gamePhase !== GameState.PHASE.PROGRAM) return;
   // The leaver was one of the players the others were waiting on, so the same call their
   // submit would have made has to be made here — nothing else will make it.
   if ((await startTimerIfLastOwingAsync(live)) > 0) return;
@@ -260,27 +275,62 @@ async function endAfterLeaveAsync(gameId: string) {
   throw new Meteor.Error(409, 'The game moved while it was being ended. Try again.');
 }
 
+type KeepOutStatus = typeof JOIN_REQUEST_STATUS.DISMISSED | typeof JOIN_REQUEST_STATUS.LEFT;
+
+// The row that keeps a user out of this game, in place of any row there was: a leftover
+// approved one, from a crash between the deal's seat and its cleanup, would seat the player
+// again at the next deal. Every required field in `$set`: the validator refuses an insert that
+// misses one. Under the account's name of now, as the chat lines say it.
+async function keepOutAsync(gameId: string, player: Player, status: KeepOutStatus) {
+  const { userId } = player;
+  const account = await Meteor.users.findOneAsync(userId);
+  const name = account ? getUsername(account) : player.name;
+  const now = Date.now();
+  await JoinRequests.upsertAsync(
+    { _id: joinRequestId(gameId, userId) },
+    { $set: { gameId, userId, name, status, askedAt: now, answeredAt: now } }
+  );
+}
+
 // `robotId` is a stringified index; a row with none sorts last.
 function robotNumber(player: Player) {
   return player.robotId === undefined ? Infinity : Number(player.robotId);
 }
 
+// A removal beside this one can take the seat the game was just handed to; each try hands it
+// on from there, and a few cover the removals that can run at once.
+const HAND_ON_TRIES = 3;
+
 // An owner gone from a started game that goes on hands it to the next player, so somebody
 // at the table can still answer a request: the living player with the lowest robot number,
-// or with nobody living, the lowest of all.
-async function handOnAsync(game: Game, formerOwnerId: string) {
-  const players = await Players.find({ gameId: game._id }).fetchAsync();
-  const living = players.filter((player) => player.lives > 0);
-  const [next] = (living.length ? living : players).sort((a, b) => robotNumber(a) - robotNumber(b));
-  // A removal beside this one took the last of them since the count.
-  if (!next) return;
-  // A plain `$set`, not a claim: the turn never reads either field, and `step` stays put.
-  // Selected on the owner it replaces, so two removals at once hand the game on once.
-  const handed = await Games.updateAsync(
-    { _id: game._id, userId: formerOwnerId },
-    { $set: { userId: next.userId, author: next.name } }
-  );
-  if (handed) await game.chatAsync(`${next.name} is now the game owner`);
+// or with nobody living, the lowest of all. `livingOnly` is for an owner out of lives who
+// keeps the seat: handed to another such robot, the game would go back and forth.
+export async function handOnAsync(game: Game, formerOwnerId: string, livingOnly = false) {
+  let from = formerOwnerId;
+  for (let tries = 0; tries < HAND_ON_TRIES; tries++) {
+    const players = (await Players.find({ gameId: game._id }).fetchAsync()).filter(
+      (player) => player.userId !== from
+    );
+    const living = players.filter((player) => player.lives > 0);
+    const [next] = (living.length || livingOnly ? living : players).sort(
+      (a, b) => robotNumber(a) - robotNumber(b)
+    );
+    // Nobody to take it: nobody else is living, or the last seat went beside this removal,
+    // which then ends the game.
+    if (!next) return;
+    // A plain `$set`, not a claim: the turn never reads either field, and `step` stays put.
+    // Selected on the owner it replaces, so of two hand-ons at once one writes and goes on.
+    const handed = await Games.updateAsync(
+      { _id: game._id, userId: from },
+      { $set: { userId: next.userId, author: next.name } }
+    );
+    if (!handed) return;
+    if (await Players.findOneAsync({ gameId: game._id, userId: next.userId })) {
+      await game.chatAsync(`${next.name} is now the game owner`);
+      return;
+    }
+    from = next.userId;
+  }
 }
 
 // The owner's counterpart to leaveGame: the whole game goes, rows and all. It replaces a
@@ -536,8 +586,8 @@ export const requestJoin = createMethod({
     if (await Players.findOneAsync({ gameId, userId: user._id })) {
       throw new Meteor.Error(403, 'You already have a seat in this game.');
     }
-    // Any state: a denied or dismissed row is what keeps that user out, and it says nothing
-    // the pending one does not.
+    // Any state: a denied, dismissed or left row is what keeps that user out, and it says
+    // nothing the pending one does not.
     const _id = joinRequestId(gameId, user._id);
     if (await JoinRequests.findOneAsync(_id)) throw new Meteor.Error(409, ALREADY_ASKED);
     if (game.joinRequestsClosed) throw new Meteor.Error(409, 'Join requests are disabled.');
@@ -580,7 +630,7 @@ export const cancelJoinRequest = createMethod({
     if (await Players.findOneAsync({ gameId, userId: user._id })) {
       throw new Meteor.Error(403, 'You already have a seat in this game.');
     }
-    // Never a denied or dismissed row: removing it would let the guest ask again.
+    // Never a denied, dismissed or left row: removing it would let the guest ask again.
     const removed = await JoinRequests.removeAsync({
       _id: joinRequestId(gameId, user._id),
       status: { $in: [JOIN_REQUEST_STATUS.PENDING, JOIN_REQUEST_STATUS.APPROVED] },
@@ -668,22 +718,7 @@ export const dismissPlayer = createMethod({
 
     const account = await Meteor.users.findOneAsync(userId);
     const name = account ? getUsername(account) : player.name;
-    // Before the seat goes, so `joinGame` and `requestJoin` never find this user with neither.
-    // Every required field in `$set`: the validator refuses an insert that misses one.
-    const now = Date.now();
-    await JoinRequests.upsertAsync(
-      { _id: joinRequestId(gameId, userId) },
-      {
-        $set: {
-          gameId,
-          userId,
-          name,
-          status: JOIN_REQUEST_STATUS.DISMISSED,
-          askedAt: now,
-          answeredAt: now,
-        },
-      }
-    );
+    // The removal writes the dismissed row before the seat goes.
     await removePlayerAsync(
       game,
       player,

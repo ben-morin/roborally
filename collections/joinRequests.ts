@@ -5,13 +5,16 @@ import type { Doc } from '../both/schemas/infer.ts';
 
 // A guest's request for a seat in a started game, and the owner's answer. Rows go with
 // their game (`removeWithChildrenAsync`) and with their account (`adminDeleteUser`). A
-// denied or dismissed row stays for the game's life: it is what keeps that user out.
+// denied, dismissed or left row stays for the game's life: it is what keeps that user out.
 export const JOIN_REQUEST_STATUS = {
   PENDING: 'pending',
   APPROVED: 'approved',
   DENIED: 'denied',
   // The owner removed this user from the game.
   DISMISSED: 'dismissed',
+  // This user left the started game, or went offline and was removed, and may not come back
+  // with a new robot.
+  LEFT: 'left',
 } as const;
 
 const schema = {

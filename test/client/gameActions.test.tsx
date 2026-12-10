@@ -142,6 +142,35 @@ describe('GameActions', () => {
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
   });
 
+  // A removed reader's row comes with `joinRequests`; until it is in, nobody is offered anything.
+  it('offers neither a seat nor a wait until the join requests are in', async () => {
+    const game = await openLobby({ ownerId: 'them', max_player: 2 });
+    setSubscriptionsLoading(true);
+    const { rerender } = renderAt(<GameActions />);
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('them');
+    expect(screen.queryByRole('link', { name: 'Join game' })).not.toBeInTheDocument();
+
+    for (const userId of ['p0', 'p1']) await insertPlayer(game._id, { userId });
+    rerender(<GameActions />);
+    expect(screen.queryByRole('button', { name: 'Waiting for seat' })).not.toBeInTheDocument();
+
+    setSubscriptionsLoading(false);
+    rerender(<GameActions />);
+    expect(screen.getByRole('button', { name: 'Waiting for seat' })).toBeDisabled();
+  });
+
+  it('offers the seat once the join requests are in', async () => {
+    await openLobby({ ownerId: 'them' });
+    setSubscriptionsLoading(true);
+    const { rerender } = renderAt(<GameActions />);
+    expect(screen.queryByRole('link', { name: 'Join game' })).not.toBeInTheDocument();
+
+    setSubscriptionsLoading(false);
+    rerender(<GameActions />);
+
+    expect(screen.getByRole('link', { name: 'Join game' })).toBeVisible();
+  });
+
   // Only the reader's own row in this game shuts the door.
   it("still offers the seat beside somebody else's removal", async () => {
     const game = await openLobby({ ownerId: 'them' });

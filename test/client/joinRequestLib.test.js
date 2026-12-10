@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { guestJoinState } from '../../client/lib/joinRequest.ts';
 import { JOIN_REQUEST_STATUS } from '../../collections/joinRequests.ts';
 
-const { PENDING, APPROVED, DENIED, DISMISSED } = JOIN_REQUEST_STATUS;
+const { PENDING, APPROVED, DENIED, DISMISSED, LEFT } = JOIN_REQUEST_STATUS;
 
 // A signed-in onlooker on a running game with two free seats nobody asked for, the owner here.
 function state(overrides = {}, game = {}) {
@@ -51,10 +51,11 @@ describe('guestJoinState', () => {
     });
   });
 
-  describe('hides the box for a denied or removed reader, with room to ask', () => {
+  describe('hides the box for a denied, removed or departed reader, with room to ask', () => {
     it.each([
       ['denied', DENIED],
       ['dismissed', DISMISSED],
+      ['left', LEFT],
     ])('%s', (_case, status) => {
       expect(state({ request: { status } })).toBe('hidden');
     });

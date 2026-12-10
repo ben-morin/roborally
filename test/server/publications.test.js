@@ -5,7 +5,7 @@
 // documents belonging to somebody else — so they are the ones whose *fields* have to be
 // asserted, not just which documents come back. `adminGames` sends only to an admin, and
 // its fields are pinned too, so the turn's bookkeeping never reaches a browser.
-// `joinRequests` sends a denied or dismissed row only to its own user and the owner.
+// `joinRequests` sends a denied, dismissed or left row only to its own user and the owner.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '../helpers/server.js';
 import {
@@ -583,6 +583,7 @@ describe('joinRequests', () => {
     await request(game._id, 'dan', 'approved');
     await request(game._id, 'eve', 'denied');
     await request(game._id, 'fay', 'dismissed');
+    await request(game._id, 'hal', 'left');
     await request(other._id, 'gus', 'pending');
     return game;
   }
@@ -602,14 +603,14 @@ describe('joinRequests', () => {
     expect(ready).toHaveBeenCalled();
   });
 
-  it("sends a signed-in stranger the game's pending and approved rows: no other game's, and nobody's denied or dismissed one", async () => {
+  it("sends a signed-in stranger the game's pending and approved rows: no other game's, and nobody's denied, dismissed or left one", async () => {
     const game = await seed();
     await loginAs('bob');
 
     expect(await sentTo(game._id)).toEqual(['cat', 'dan']);
   });
 
-  it.each(['pending', 'approved', 'denied', 'dismissed'])(
+  it.each(['pending', 'approved', 'denied', 'dismissed', 'left'])(
     'sends a guest their own %s row',
     async (status) => {
       const game = await seed();
@@ -624,7 +625,7 @@ describe('joinRequests', () => {
     const game = await seed();
     await loginAs('ann');
 
-    expect(await sentTo(game._id)).toEqual(['cat', 'dan', 'eve', 'fay']);
+    expect(await sentTo(game._id)).toEqual(['cat', 'dan', 'eve', 'fay', 'hal']);
   });
 
   it('sends nothing for a game that does not exist', async () => {

@@ -7,7 +7,7 @@
 // mid-wait and prove the recheck is load-bearing.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '../helpers/server.js';
-import { resetFakeCollections, runStartup, setSettings } from '../setup.js';
+import { loginAs, resetFakeCollections, runStartup, setSettings } from '../setup.js';
 import { cronSchedule, cronStarted, registeredCronJobs, runCronJob } from '../stubs/synced-cron.js';
 import { insertCards, insertDeck, insertGame, insertPlayer } from '../helpers/fixtures.js';
 import { stubBoard } from '../helpers/board.js';
@@ -20,6 +20,11 @@ import { Chat } from '../../collections/chat.ts';
 import { Decks } from '../../collections/deck.ts';
 import { Games, MAX_RESUME_ATTEMPTS } from '../../collections/games.ts';
 import { Highscores } from '../../collections/highscores.ts';
+import {
+  JOIN_REQUEST_STATUS,
+  JoinRequests,
+  joinRequestId,
+} from '../../collections/joinRequests.ts';
 import { Players } from '../../collections/players.ts';
 import { LEGACY_BOARD_ORDER } from '../../server/backfill.ts';
 import { STALL_MS } from '../../server/resume.ts';
@@ -1144,7 +1149,7 @@ describe(ABANDONED, () => {
     await runPastOfflineGrace();
 
     expect(await Games.findOneAsync(game._id)).toBeUndefined();
-    for (const rows of [Players, Cards, Decks, Chat]) {
+    for (const rows of [Players, Cards, Decks, Chat, JoinRequests]) {
       expect(await rows.find({ gameId: game._id }).countAsync()).toBe(0);
     }
   });
@@ -1197,7 +1202,7 @@ describe(ABANDONED, () => {
     await user('a', { online: true, name: 'ann' });
     await user('b', { online: false, name: 'bob' });
     await user('c', { online: false, name: 'cy' });
-    const game = await insertGame();
+    const game = await insertGame({ userId: 'a', author: 'ann' });
     await insertPlayer(game._id, { userId: 'a', name: 'ann' });
     await insertPlayer(game._id, { userId: 'b', name: 'bob' });
     await insertPlayer(game._id, { userId: 'c', name: 'cy', lives: 0 });
@@ -1282,7 +1287,7 @@ describe(ABANDONED, () => {
     await user('a', { online: true });
     await user('b', { online: false, name: 'bob' });
     await user('c', { online: true });
-    const game = await insertGame();
+    const game = await insertGame({ userId: 'a', author: 'ann' });
     await insertPlayer(game._id, { userId: 'a', name: 'ann' });
     const bob = await insertPlayer(game._id, { userId: 'b', name: 'bob' });
     await insertPlayer(game._id, { userId: 'c', name: 'cat' });
@@ -1303,6 +1308,35 @@ describe(ABANDONED, () => {
     expect([...deck.cards].sort((x, y) => x - y)).toEqual([1, 11, 12, 20]);
     expect(await Players.find({ gameId: game._id }).countAsync()).toBe(2);
     expect((await Games.findOneAsync(game._id)).winner).toBeUndefined();
+  });
+
+  // A removal for being offline is a leave in every respect: back through a request, the
+  // player would come back with a new robot.
+  it('keeps a player it removed out of the game', async () => {
+    await user('a', { online: true, name: 'ann' });
+    await user('b', { online: false, name: 'bob' });
+    const game = await insertGame({ userId: 'a', author: 'ann', deckSize: 84 });
+    await insertPlayer(game._id, { userId: 'a', name: 'ann', robotId: '0' });
+    // The name the seat was taken under; the account's current one goes on the row.
+    await insertPlayer(game._id, { userId: 'b', name: 'bobby', robotId: '1' });
+
+    await runPastOfflineGrace();
+
+    expect(await Players.findOneAsync({ gameId: game._id, userId: 'b' })).toBeUndefined();
+    expect(await JoinRequests.findOneAsync(joinRequestId(game._id, 'b'))).toEqual({
+      _id: joinRequestId(game._id, 'b'),
+      gameId: game._id,
+      userId: 'b',
+      name: 'bob',
+      status: JOIN_REQUEST_STATUS.LEFT,
+      askedAt: expect.any(Number),
+      answeredAt: expect.any(Number),
+    });
+    await loginAs({ _id: 'b', profile: { name: 'bob' } });
+    await expect(Meteor.callAsync('requestJoin', { gameId: game._id })).rejects.toMatchObject({
+      error: 409,
+      reason: 'You already asked to join this game.',
+    });
   });
 
   // The same removal as a leave, so the same hand-on: the living player with the lowest robot.
@@ -1327,6 +1361,51 @@ describe(ABANDONED, () => {
     expect(await Games.findOneAsync(game._id)).toMatchObject({ userId: 'c', author: 'cy' });
     const messages = (await Chat.find({ gameId: game._id }).fetchAsync()).map((c) => c.message);
     expect(messages).toEqual(['ann disconnected and left the game', 'cy is now the game owner']);
+  });
+
+  // Out of lives, the owner keeps the seat, but nobody at the table could answer a request.
+  it('hands the game of an owner out of lives gone for five minutes to a living player, and keeps the seat', async () => {
+    await user('a', { online: false, name: 'ann' });
+    await user('b', { online: true, name: 'bob' });
+    await user('c', { online: true, name: 'cy' });
+    const game = await insertGame({ userId: 'a', author: 'ann' });
+    await insertPlayer(game._id, { userId: 'a', name: 'ann', robotId: '0', lives: 0 });
+    await insertPlayer(game._id, { userId: 'b', name: 'bob', robotId: '2' });
+    await insertPlayer(game._id, { userId: 'c', name: 'cy', robotId: '1' });
+
+    await runCronJob(ABANDONED);
+    vi.setSystemTime(Date.now() + OFFLINE_GRACE_MS - 60_000);
+    await runCronJob(ABANDONED);
+    expect((await Games.findOneAsync(game._id)).userId).toBe('a');
+
+    vi.setSystemTime(Date.now() + 60_000);
+    await runCronJob(ABANDONED);
+    // ann is no longer the owner, so the next tick has nothing to do.
+    vi.setSystemTime(Date.now() + 60_000);
+    await runCronJob(ABANDONED);
+
+    expect(await Games.findOneAsync(game._id)).toMatchObject({ userId: 'c', author: 'cy' });
+    const names = (await Players.find({ gameId: game._id }).fetchAsync()).map((p) => p.name);
+    expect(names).toEqual(['ann', 'bob', 'cy']);
+    const messages = (await Chat.find({ gameId: game._id }).fetchAsync()).map((c) => c.message);
+    expect(messages).toEqual(['cy is now the game owner']);
+  });
+
+  // Handed to another robot out of lives, the game would go back and forth a tick at a time.
+  it('keeps an owner out of lives when nobody else is living', async () => {
+    await user('a', { online: false, name: 'ann' });
+    await user('b', { online: false, name: 'bob' });
+    const game = await insertGame({ userId: 'a', author: 'ann' });
+    await insertPlayer(game._id, { userId: 'a', name: 'ann', robotId: '0', lives: 0 });
+    await insertPlayer(game._id, { userId: 'b', name: 'bob', robotId: '1', lives: 0 });
+
+    await runPastOfflineGrace();
+    vi.setSystemTime(Date.now() + 60_000);
+    await runCronJob(ABANDONED);
+
+    expect(await Games.findOneAsync(game._id)).toEqual(game);
+    expect(await Players.find({ gameId: game._id }).countAsync()).toBe(2);
+    expect(await Chat.find({ gameId: game._id }).countAsync()).toBe(0);
   });
 
   it('marks users inactive for more than thirty minutes as offline', async () => {

@@ -166,7 +166,7 @@ async function nextGamePhaseAsync(gameId: string) {
 
 async function playDealPhase(game: Game) {
   // Before the players are read, so a robot seated here is dealt in with the rest.
-  if (!(await seatJoinersAsync(game))) return;
+  await seatJoinersAsync(game);
   const players = await game.playersAsync();
   let playersToDeal: Player[] = [];
 
@@ -231,6 +231,10 @@ async function playDealPhase(game: Game) {
   // timed round without one. Counted before the claim for that reason, and safely: every
   // `submitted` is saved above, and until the phase is PROGRAM nothing else writes one.
   const timerStart = game.timedRounds && (await owingCountAsync(game._id)) > 0 ? new Date() : null;
+  // The mark is "two players at the same time, at least once", and a robot seated above can be
+  // the second. In this claim, not beside the seat: a replay of the deal restores the seats
+  // but not the game document. Never turned off; a game with no field predates the mark.
+  const ranked = game.ranked === false && (await game.playerCntAsync()) >= 2;
   // Entering PROGRAM opens a new programming round. The counter gives every
   // submission a turn identity: playCards rejects a round number that no longer
   // matches, which is what stops a stale or replayed submit from a previous turn
@@ -238,6 +242,7 @@ async function playDealPhase(game: Game) {
   const claimed = await game.advanceAsync({
     $set: {
       gamePhase: GameState.PHASE.PROGRAM,
+      ...(ranked ? { ranked: true } : {}),
       ...(timerStart ? { timer: 1, timerStartedAt: timerStart } : {}),
     },
     $inc: { programRound: 1 },
@@ -260,23 +265,20 @@ async function playDealPhase(game: Game) {
 // A guest the owner let in takes a seat first thing in the deal: the one stretch of the turn
 // where nothing counts the players and every robot stands still. Oldest answer first. The
 // requests stay until the claim that opens PROGRAM, so a replay — which restores the players
-// and cards from before this — seats the same guests again. Resolves to false on a lost claim.
+// and cards from before this — seats the same guests again.
 async function seatJoinersAsync(game: Game) {
   const approved = await JoinRequests.find(
     { gameId: game._id, status: JOIN_REQUEST_STATUS.APPROVED },
     { sort: { answeredAt: 1 } }
   ).fetchAsync();
   for (const request of approved) await seatJoinerAsync(game, request);
-  // The mark is "two players at the same time, at least once", and a late robot can be the
-  // second. Never turned off; a game with no field predates the mark and is left without one.
-  if (game.ranked === false && (await game.playerCntAsync()) >= 2) {
-    return await game.advanceAsync({ $set: { ranked: true } });
-  }
-  return true;
 }
 
 async function seatJoinerAsync(game: Game, request: JoinRequestDoc) {
   const { _id: gameId } = game;
+  // The guest can have given the seat up since the list was read.
+  const current = { _id: request._id, status: JOIN_REQUEST_STATUS.APPROVED };
+  if (!(await JoinRequests.findOneAsync(current))) return;
   // Read for this request and not once before the loop: a seat this deal gave already counts.
   // A seated user's row is a leftover the cleanup after the PROGRAM claim removes.
   if (await Players.findOneAsync({ gameId, userId: request.userId })) return;
@@ -314,7 +316,7 @@ async function seatJoinerAsync(game: Game, request: JoinRequestDoc) {
   await game.chatAsync(`${name} joined the game`);
 }
 
-// By status, so a row a removal turned to 'dismissed' a moment ago stays.
+// By status, so a row a removal turned to 'dismissed' or 'left' a moment ago stays.
 async function dropRequestAsync(request: JoinRequestDoc) {
   await JoinRequests.removeAsync({ _id: request._id, status: JOIN_REQUEST_STATUS.APPROVED });
 }
@@ -342,8 +344,9 @@ async function entryAsync(game: Game, board: Board, players: Player[], start: St
 
 // Once the claim that opens PROGRAM has won, the requests of the guests this deal seated go;
 // until then a replay of the deal needs them. A crash before this leaves them for the next
-// deal, which skips a seated user and comes back here. Denied and dismissed rows stay: they
-// keep the door shut. So does an approved row with no seat yet, passed over in the boot grace.
+// deal, which skips a seated user and comes back here. Denied, dismissed and left rows stay:
+// they keep the door shut. So does an approved row with no seat yet, passed over in the boot
+// grace.
 async function clearSeatedRequestsAsync(game: Game) {
   const approved = await JoinRequests.find({
     gameId: game._id,

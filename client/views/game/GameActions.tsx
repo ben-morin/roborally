@@ -35,6 +35,8 @@ export function GameActions() {
   const navigate = useNavigate();
   const gamesLoading = useSubscribe('games')();
   useSubscribe(gameId ? 'players' : undefined, gameId);
+  // The page's own subscription, for its loading flag: the reader's row comes with it.
+  const requestsLoading = useSubscribe(gameId ? 'joinRequests' : undefined, gameId)();
 
   const game = useTracker(() => (gameId ? Games.findOne(gameId) : undefined), [gameId]);
   const userId = useTracker(() => Meteor.userId());
@@ -45,7 +47,7 @@ export function GameActions() {
   // Unfiltered on purpose, as the helpers this replaces were: one game's players are what
   // the `players` publication sends, so the local collection is that game's seats.
   const playerCnt = useTracker(() => Players.find().count());
-  // The owner removed this reader, who may not sit down again. LobbyPage subscribes.
+  // The owner removed this reader, who may not sit down again.
   const removed = useTracker(() => {
     if (!gameId || !userId) return false;
     const _id = joinRequestId(gameId, userId);
@@ -76,11 +78,12 @@ export function GameActions() {
   // One action per role: the owner cancels, anyone else seated leaves, a stranger joins.
   // Join hides for the same reasons `joinGame` refuses — a started game, a reader the owner
   // removed, and a board with no seat left — so the panel never offers a click the server
-  // answers with a 403.
-  const canJoin = !inGame && !removed && !game.started && playerCnt < game.max_player;
+  // answers with a 403. Until the join requests are in, a removed reader cannot be told apart.
+  const stranger = !inGame && !removed && !requestsLoading && !game.started;
+  const canJoin = stranger && playerCnt < game.max_player;
   // A full lobby says so, in the words of the board's own join box; a removed reader is told
   // nothing.
-  const noSeat = !inGame && !removed && !game.started && playerCnt >= game.max_player;
+  const noSeat = stranger && playerCnt >= game.max_player;
 
   const act = (run: () => Promise<unknown>) => (event: MouseEvent) => {
     event.preventDefault();

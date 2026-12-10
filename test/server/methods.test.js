@@ -309,6 +309,64 @@ describe('leaveGame', () => {
     }
   );
 
+  // Out of lives is a game played and lost: the seat stays to the end, whatever the phase.
+  describe('a seated player out of lives', () => {
+    async function outOfLives(gameFields, lives = 0) {
+      const user = await loginAs({ profile: { name: 'ben' } });
+      const game = await insertGame({ userId: 'olga', author: 'olga', ...gameFields });
+      await insertPlayer(game._id, { userId: 'olga', name: 'olga', robotId: '0' });
+      const ben = await insertPlayer(game._id, {
+        userId: user._id,
+        name: 'ben',
+        robotId: '1',
+        lives,
+        optionCards: { extra_memory: true },
+      });
+      await insertCards(ben._id, game._id, { userId: user._id, handCards: [1, 2, 3] });
+      await insertDeck(game._id, { cards: [50, 51] });
+      return game;
+    }
+
+    const rowsOf = async (gameId) => ({
+      game: await Games.findOneAsync(gameId),
+      players: await Players.find({ gameId }).fetchAsync(),
+      cards: await Cards.find({ gameId }).fetchAsync(),
+      deck: await Decks.findOneAsync({ gameId }),
+      requests: await JoinRequests.find({ gameId }).fetchAsync(),
+      messages: await messages(gameId),
+    });
+
+    it.each([
+      ['in the program phase', { gamePhase: GameState.PHASE.PROGRAM }],
+      ['in another running phase', { gamePhase: GameState.PHASE.PLAY }],
+      ['in an ended game', { gamePhase: GameState.PHASE.ENDED, winner: 'olga' }],
+    ])('is refused %s, and nothing is written', async (_label, gameFields) => {
+      const game = await outOfLives(gameFields);
+      const before = await rowsOf(game._id);
+
+      await expect(call('leaveGame', { gameId: game._id })).rejects.toMatchObject({
+        error: 403,
+        reason: 'A player out of lives cannot leave the game.',
+      });
+
+      expect(await rowsOf(game._id)).toEqual(before);
+    });
+
+    it('is not a player with one life left, who still leaves', async () => {
+      const game = await outOfLives({ gamePhase: GameState.PHASE.PROGRAM }, 1);
+
+      await call('leaveGame', { gameId: game._id });
+
+      expect((await Players.find({ gameId: game._id }).fetchAsync()).map((p) => p.name)).toEqual([
+        'olga',
+      ]);
+      expect((await Decks.findOneAsync({ gameId: game._id })).cards.sort((a, b) => a - b)).toEqual([
+        1, 2, 3, 50, 51,
+      ]);
+      expect(await messages(game._id)).toContain('ben left the game');
+    });
+  });
+
   it('lets a spectator leave a running game (they hold no robot)', async () => {
     await loginAs();
     const gameId = await Games.insertAsync({
@@ -446,7 +504,7 @@ describe('leaveGame', () => {
   // A leave that ended the game gave its last player a ranked win for one click.
   it('lets the one player left play on: no winner, no rankings rebuild', async () => {
     const user = await loginAs({ profile: { name: 'ben' } });
-    const game = await insertGame();
+    const game = await insertGame({ userId: 'other', author: 'survivor' });
     await insertPlayer(game._id, { userId: user._id, name: 'ben' });
     await Meteor.users.insertAsync({ _id: 'other', profile: { name: 'survivor' } });
     await insertPlayer(game._id, { userId: 'other', name: 'survivor' });
@@ -608,7 +666,7 @@ describe('leaveGame', () => {
     vi.useFakeTimers();
     try {
       const user = await loginAs();
-      const game = await insertGame({ timedRounds: true, ...clock });
+      const game = await insertGame({ timedRounds: true, userId: 'done', ...clock });
       await insertPlayer(game._id, { userId: user._id, name: 'ben' });
       await insertPlayer(game._id, { userId: 'done', name: 'done', submitted: true });
       await insertPlayer(game._id, { userId: 'waiting', name: 'waiting' });
@@ -642,7 +700,7 @@ describe('leaveGame', () => {
   // take the turn from its driver and deal in the middle of it.
   it('leaves a turn alone that moved past programming while the removal ran', async () => {
     const nextPhase = vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue();
-    const stale = await insertGame({ gamePhase: GameState.PHASE.PROGRAM });
+    const stale = await insertGame({ gamePhase: GameState.PHASE.PROGRAM, userId: 'a' });
     const leaver = await insertPlayer(stale._id, { userId: 'gone', name: 'gone' });
     await insertPlayer(stale._id, { userId: 'a', name: 'a', submitted: true });
     await insertPlayer(stale._id, { userId: 'b', name: 'b', submitted: true });
@@ -671,7 +729,7 @@ describe('leaveGame', () => {
     }
     await insertDeck(game._id);
     const read = Games.findOneAsync.bind(Games);
-    // The first read of the game after the count, where the drive-on starts.
+    // The first read of the game after the count, where the hand-on and the drive-on start.
     vi.spyOn(Games, 'findOneAsync').mockImplementationOnce(async (...args) => {
       await removePlayerAsync(game, seats[1], 'b left the game');
       return read(...args);
@@ -1513,7 +1571,7 @@ describe('startGame', () => {
 
 // A seat in a started game: a guest asks, the owner answers, the robot enters at the deal.
 describe('join requests', () => {
-  const { PENDING, APPROVED, DENIED, DISMISSED } = JOIN_REQUEST_STATUS;
+  const { PENDING, APPROVED, DENIED, DISMISSED, LEFT } = JOIN_REQUEST_STATUS;
   const ALREADY_ASKED = 'You already asked to join this game.';
   const NOT_WAITING = 'That request is not waiting for an answer.';
 
@@ -1595,7 +1653,7 @@ describe('join requests', () => {
       expect(await JoinRequests.find().countAsync()).toBe(0);
     });
 
-    it.each([PENDING, APPROVED, DENIED, DISMISSED])(
+    it.each([PENDING, APPROVED, DENIED, DISMISSED, LEFT])(
       'refuses a caller who has a request already (%s)',
       async (status) => {
         const game = await ownedGame();
@@ -1782,7 +1840,7 @@ describe('join requests', () => {
     });
 
     // Removing it would let the guest ask again.
-    it.each([DENIED, DISMISSED])('never removes a %s row', async (status) => {
+    it.each([DENIED, DISMISSED, LEFT])('never removes a %s row', async (status) => {
       const game = await ownedGame();
       await insertRequest(game._id, 'gus', status);
       await as('gus');
@@ -1854,7 +1912,7 @@ describe('join requests', () => {
       }
     });
 
-    it.each([APPROVED, DENIED, DISMISSED, 'no'])(
+    it.each([APPROVED, DENIED, DISMISSED, LEFT, 'no'])(
       'refuses a request that is not waiting (%s)',
       async (status) => {
         const game = await ownedGame();
@@ -1986,35 +2044,140 @@ describe('join requests', () => {
     });
   });
 
-  // A crash between the claim that opens PROGRAM and the deal's cleanup leaves the approved
-  // row of a guest who is seated. The next deal would seat that player again after a leave.
+  // Whoever held a seat in a started game is out of it for good once they leave: back through
+  // a request, they would come back with a new robot.
   describe('a seated player who leaves', () => {
-    it('takes the approved request a crash left behind, and no other row', async () => {
-      const game = await ownedGame();
+    // The seat was taken as `gus-before`; the account is `gus` now.
+    async function gusSeated(overrides) {
+      const game = await ownedGame(overrides);
       await seat(game._id, 'pat', '1');
+      await as('gus');
+      await insertPlayer(game._id, { userId: 'gus', name: 'gus-before', robotId: '2' });
+      return game;
+    }
+
+    it('is kept out for good: a request is refused, and a withdrawal removes nothing', async () => {
+      const game = await gusSeated();
+
+      await call('leaveGame', { gameId: game._id });
+
+      // Every required field, so the validator takes the upsert's insert.
+      expect(await requestOf(game._id, 'gus')).toEqual({
+        _id: joinRequestId(game._id, 'gus'),
+        gameId: game._id,
+        userId: 'gus',
+        name: 'gus',
+        status: LEFT,
+        askedAt: expect.any(Number),
+        answeredAt: expect.any(Number),
+      });
+      await expect(call('requestJoin', { gameId: game._id })).rejects.toMatchObject({
+        error: 409,
+        reason: ALREADY_ASKED,
+      });
+      await expect(call('cancelJoinRequest', { gameId: game._id })).rejects.toMatchObject({
+        error: 404,
+      });
+      expect((await requestOf(game._id, 'gus')).status).toBe(LEFT);
+      expect(await JoinRequests.find({ gameId: game._id, status: PENDING }).countAsync()).toBe(0);
+    });
+
+    // So `requestJoin` never finds the user with neither a seat nor the row.
+    it('writes the row before the seat goes', async () => {
+      const game = await gusSeated();
+      const remove = Players.removeAsync.bind(Players);
+      let rowAtRemoval;
+      vi.spyOn(Players, 'removeAsync').mockImplementation(async (selector) => {
+        rowAtRemoval = await requestOf(game._id, 'gus');
+        return remove(selector);
+      });
+
+      await call('leaveGame', { gameId: game._id });
+
+      expect(rowAtRemoval).toMatchObject({ status: LEFT });
+    });
+
+    // A crash between the claim that opens PROGRAM and the deal's cleanup leaves the approved
+    // row of a guest who is seated. The next deal would seat that player again after a leave.
+    it('turns the approved request a crash left behind into the row, and no other row', async () => {
+      const game = await gusSeated();
       await insertRequest(game._id, 'wes');
       await insertRequest(game._id, 'dee', DENIED);
       await insertRequest(game._id, 'ann', APPROVED);
-      await seat(game._id, 'gus', '2');
       await insertRequest(game._id, 'gus', APPROVED);
 
       await call('leaveGame', { gameId: game._id });
 
-      expect(await requestOf(game._id, 'gus')).toBeUndefined();
+      expect((await requestOf(game._id, 'gus')).status).toBe(LEFT);
       expect((await requestOf(game._id, 'wes')).status).toBe(PENDING);
       expect((await requestOf(game._id, 'dee')).status).toBe(DENIED);
       expect((await requestOf(game._id, 'ann')).status).toBe(APPROVED);
     });
 
-    it('keeps a dismissed row, which is what keeps that user out', async () => {
-      const game = await ownedGame();
-      await seat(game._id, 'pat', '1');
-      await seat(game._id, 'gus', '2');
+    it('keeps a user out whose row said dismissed', async () => {
+      const game = await gusSeated();
       await insertRequest(game._id, 'gus', DISMISSED);
 
       await call('leaveGame', { gameId: game._id });
 
-      expect((await requestOf(game._id, 'gus')).status).toBe(DISMISSED);
+      expect([DISMISSED, LEFT]).toContain((await requestOf(game._id, 'gus')).status);
+      await expect(call('requestJoin', { gameId: game._id })).rejects.toMatchObject({
+        error: 409,
+        reason: ALREADY_ASKED,
+      });
+    });
+
+    // A lobby seat is no robot yet, and a row would refuse a request once the game starts.
+    it('writes nothing for a lobby leave, and the user can sit down again', async () => {
+      const game = await ownedGame({ started: false, gamePhase: GameState.PHASE.IDLE });
+      await as('gus');
+      await insertPlayer(game._id, { userId: 'gus', name: 'gus' });
+
+      await call('leaveGame', { gameId: game._id });
+      expect(await requestOf(game._id, 'gus')).toBeUndefined();
+      await call('joinGame', { gameId: game._id });
+
+      expect(await Players.findOneAsync({ gameId: game._id, userId: 'gus' })).toBeDefined();
+    });
+
+    it('writes nothing once the game is over', async () => {
+      const game = await gusSeated({ gamePhase: GameState.PHASE.ENDED, winner: 'olga' });
+
+      await call('leaveGame', { gameId: game._id });
+
+      expect(await requestOf(game._id, 'gus')).toBeUndefined();
+    });
+
+    it('names the row after the seat when the account is gone', async () => {
+      const game = await ownedGame();
+      await seat(game._id, 'pat', '1');
+      const ghost = await insertPlayer(game._id, { userId: 'ghost', name: 'casper', robotId: '2' });
+
+      await removePlayerAsync(game, ghost, 'casper disconnected and left the game');
+
+      expect(await requestOf(game._id, 'ghost')).toMatchObject({ name: 'casper', status: LEFT });
+    });
+  });
+
+  // Out of lives is a game played and lost: the seat stays, and with it the refusal to ask.
+  describe('a player out of lives', () => {
+    it('cannot leave, and so cannot ask for a seat again', async () => {
+      const game = await ownedGame();
+      await seat(game._id, 'bob', '1');
+      await as('cat');
+      await insertPlayer(game._id, { userId: 'cat', name: 'cat', robotId: '2', lives: 0 });
+      const seated = { error: 403, reason: 'You already have a seat in this game.' };
+
+      await expect(call('requestJoin', { gameId: game._id })).rejects.toMatchObject(seated);
+      await expect(call('leaveGame', { gameId: game._id })).rejects.toMatchObject({
+        error: 403,
+        reason: 'A player out of lives cannot leave the game.',
+      });
+      await expect(call('requestJoin', { gameId: game._id })).rejects.toMatchObject(seated);
+
+      expect(await Players.findOneAsync({ gameId: game._id, userId: 'cat' })).toBeDefined();
+      expect(await JoinRequests.find({ gameId: game._id }).countAsync()).toBe(0);
+      expect(await messages(game._id)).toEqual([]);
     });
   });
 });
@@ -2123,6 +2286,72 @@ describe('the owner hands a started game on', () => {
 
     expect(await Games.findOneAsync(game._id)).toMatchObject({ userId: 'olga', author: 'olga' });
     expect(await messages(game._id)).toEqual(['bob left the game']);
+  });
+
+  // Each removal holds the game its own leaveGame read, owned by olga. bob's option cards keep
+  // his seat there while olga's hand-on looks for the next owner, and his own removal never
+  // sees him as the owner.
+  it('to a player still seated when two leave at once', async () => {
+    const game = await threePlayerGame({
+      bob: { robotId: '1', optionCards: { extra_memory: true, ramming_gear: true } },
+      cat: { robotId: '2' },
+    });
+    await insertDeck(game._id);
+    const seatOf = (userId) => Players.findOneAsync({ gameId: game._id, userId });
+    const olga = await seatOf('olga');
+    const bob = await seatOf('bob');
+
+    await Promise.all([
+      removePlayerAsync(game, olga, 'olga left the game'),
+      removePlayerAsync(game, bob, 'bob left the game'),
+    ]);
+
+    expect((await Players.find({ gameId: game._id }).fetchAsync()).map((p) => p.userId)).toEqual([
+      'cat',
+    ]);
+    expect(await Games.findOneAsync(game._id)).toMatchObject({ userId: 'cat', author: 'cat' });
+    expect(await messages(game._id)).toContain('cat is now the game owner');
+  });
+
+  // bob's removal finds olga's seat gone and hands on from her too, but its write lands after
+  // olga's hand-on gave the game to bob, and matches nothing. Only olga's hand-on, checking the
+  // seat it chose, is left to move the game on from bob.
+  it('again when the player it went to leaves before the hand-on is through', async () => {
+    const game = await threePlayerGame({ bob: { robotId: '1' }, cat: { robotId: '2' } });
+    const seatOf = (userId) => Players.findOneAsync({ gameId: game._id, userId });
+    const olga = await seatOf('olga');
+    const bob = await seatOf('bob');
+    const update = Games.updateAsync.bind(Games);
+    let bobAtWrite = () => {};
+    const bobWriting = new Promise((resolve) => (bobAtWrite = resolve));
+    let olgaWrote = () => {};
+    const olgaWritten = new Promise((resolve) => (olgaWrote = resolve));
+    let bobLeaving;
+    vi.spyOn(Games, 'updateAsync')
+      // olga's hand-on, to bob: bob leaves meanwhile and reaches his own hand-on's write.
+      .mockImplementationOnce(async (...args) => {
+        bobLeaving = removePlayerAsync(game, bob, 'bob left the game');
+        await bobWriting;
+        const handed = await update(...args);
+        olgaWrote();
+        return handed;
+      })
+      // bob's hand-on, from olga to cat, chosen before olga's write and written after it.
+      .mockImplementationOnce(async (...args) => {
+        bobAtWrite();
+        await olgaWritten;
+        return update(...args);
+      });
+
+    await removePlayerAsync(game, olga, 'olga left the game');
+    await bobLeaving;
+
+    expect(await Games.findOneAsync(game._id)).toMatchObject({ userId: 'cat', author: 'cat' });
+    expect(await messages(game._id)).toEqual([
+      'olga left the game',
+      'bob left the game',
+      'cat is now the game owner',
+    ]);
   });
 });
 
@@ -2400,6 +2629,36 @@ describe('dismissPlayer', () => {
 
     expect(rowAtRemoval).toMatchObject({ status: DISMISSED });
     expect(await seatOf(game._id, 'cat')).toBeUndefined();
+  });
+
+  // Both removals read bob's hand; only the one whose remove took the `Cards` row may give it
+  // back, and the other does nothing at all.
+  it('returns the hand once when the player leaves at the same moment', async () => {
+    const game = await ownedGame({ bob: { optionCards: { extra_memory: true } } });
+    const bob = await seatOf(game._id, 'bob');
+    await insertCards(bob._id, game._id, { userId: 'bob', handCards: [1, 2, 3] });
+    await insertDeck(game._id, { cards: [50, 51] });
+    const remove = Cards.removeAsync.bind(Cards);
+    // The owner's removal has read the hand; bob's leave runs whole before it goes on.
+    vi.spyOn(Cards, 'removeAsync').mockImplementationOnce(async (selector) => {
+      await removePlayerAsync(game, bob, 'bob left the game');
+      return remove(selector);
+    });
+
+    await dismiss(game._id, 'bob');
+
+    const deck = await Decks.findOneAsync({ gameId: game._id });
+    expect([...deck.cards].sort((a, b) => a - b)).toEqual([1, 2, 3, 50, 51]);
+    expect(deck.discardedOptionCards).toEqual(['extra_memory']);
+    expect(await messages(game._id)).toEqual([
+      'bob discarded option card Extra Memory',
+      'bob left the game',
+    ]);
+    expect(await seatOf(game._id, 'bob')).toBeUndefined();
+    // Whichever removal took the hand wrote its own row; either keeps bob out.
+    expect([DISMISSED, JOIN_REQUEST_STATUS.LEFT]).toContain(
+      (await requestOf(game._id, 'bob')).status
+    );
   });
 });
 
