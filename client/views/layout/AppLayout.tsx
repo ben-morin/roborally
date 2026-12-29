@@ -11,6 +11,7 @@ import { useRouteName } from '../useRouteParam.ts';
 import { Play } from '../icons/Play.tsx';
 import { UserNamesReady } from '../users/UserName.tsx';
 import { UsersPill } from '../users/UsersPill.tsx';
+import { AppToast } from './AppToast.tsx';
 import { Modal } from './Modal.tsx';
 
 const NAV_LINK =
@@ -164,6 +165,7 @@ export function AppLayout() {
         <Landing />
       )}
       <Footer />
+      <AppToast />
       <Modal />
     </div>
   );

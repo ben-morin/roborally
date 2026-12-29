@@ -4,7 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatDock } from '../../client/views/chat/ChatDock.tsx';
-import { TOAST_MS } from '../../client/views/chat/ChatToasts.tsx';
+import { TOAST_MS } from '../../client/views/layout/Toast.tsx';
 import { Chat } from '../../collections/chat.ts';
 import { insertGame, insertPlayer } from '../helpers/fixtures.js';
 import { renderAt, resetRouter, setRoute } from '../helpers/router.tsx';

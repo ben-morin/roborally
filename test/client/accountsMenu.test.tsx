@@ -9,6 +9,7 @@ import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';
+import { currentToast, hideToast } from '../../client/helper/toast.ts';
 import { AccountsMenu } from '../../client/views/accounts/AccountsMenu.tsx';
 import {
   changePassword,
@@ -96,6 +97,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  hideToast();
   cleanup();
   vi.clearAllMocks();
 });
@@ -467,6 +469,13 @@ describe('AccountsMenu change password', () => {
   });
 });
 
+/** The panel is gone, and a toast says why. */
+async function expectSavedToast() {
+  await vi.waitFor(() => expect(currentToast()?.text).toBe('Profile saved'));
+  expect(screen.queryByRole('button', { name: 'Save profile' })).toBeNull();
+  expect(screen.queryByRole('alert')).toBeNull();
+}
+
 describe('AccountsMenu edit profile', () => {
   const BEN = {
     profile: { name: 'ben' },
@@ -516,7 +525,7 @@ describe('AccountsMenu edit profile', () => {
       email: 'ben@example.com',
       password: '',
     });
-    expect(await screen.findByRole('alert')).toHaveTextContent('Profile saved');
+    await expectSavedToast();
     expect(screen.queryByLabelText('Username')).not.toBeInTheDocument();
   });
 
@@ -535,6 +544,7 @@ describe('AccountsMenu edit profile', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Profile saved. Check your inbox to verify your new email before you sign in again.'
     );
+    expect(currentToast()).toBeNull();
   });
 
   it('stops before the round trip: a bad new username, a new email with no password', async () => {
@@ -677,7 +687,7 @@ describe('AccountsMenu edit profile, your robot', () => {
     if (newShape) await userEvent.click(shape('Rover'));
     await save();
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('Profile saved');
+    await expectSavedToast();
     expect(screen.queryByRole('radiogroup', { name: 'Your robot' })).not.toBeInTheDocument();
     if (newName) {
       expect(updateProfile).toHaveBeenCalledWith({
@@ -729,7 +739,7 @@ describe('AccountsMenu edit profile, your robot', () => {
     await userEvent.click(shape('Plow'));
     await save();
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('Profile saved');
+    await expectSavedToast();
     expect(setRobotShape).not.toHaveBeenCalled();
     expect(updateProfile).not.toHaveBeenCalled();
   });
@@ -740,7 +750,7 @@ describe('AccountsMenu edit profile, your robot', () => {
     await save();
 
     await vi.waitFor(() => expect(setRobotShape).toHaveBeenCalledWith({ shape: 'plow' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Profile saved');
+    await expectSavedToast();
   });
 
   it("shows setRobotShape's refusal and keeps the form and the pick", async () => {

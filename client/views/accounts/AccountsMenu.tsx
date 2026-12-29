@@ -17,6 +17,7 @@ import {
   validateUsername,
 } from '../../lib/accounts.ts';
 import type { Panel, PanelAction } from '../../lib/accounts.ts';
+import { showToast } from '../../helper/toast.ts';
 import { NAME_MAX } from '../../../both/displayName.ts';
 import { getUsername } from '../../../both/permissions.ts';
 import { DEFAULT_SHAPE, isRobotShape } from '../../../both/robotShapes.ts';
@@ -317,11 +318,14 @@ function EditProfileForm({ panel, dispatch }: PanelProps) {
           ? await updateProfile({ name: username, email, password: emailChanged ? password : '' })
           : { verificationSent: false };
       if (shape !== savedShape) await setRobotShape({ shape });
+      if (!verificationSent) {
+        dispatch({ type: 'close' });
+        showToast('Profile saved');
+        return;
+      }
+      // Something to do, so it stays until the user closes it.
       dispatch({ type: 'mode', mode: 'message' });
-      dispatch({
-        type: 'info',
-        message: verificationSent ? PROFILE_SAVED_VERIFY : 'Profile saved',
-      });
+      dispatch({ type: 'info', message: PROFILE_SAVED_VERIFY });
     } catch (error) {
       dispatch({ type: 'error', message: describeError(error).message });
     }
