@@ -25,6 +25,7 @@ import {
   rescheduleRespawnClocksAsync,
   resumeStalledTurnsAsync,
 } from './resume.ts';
+import { buildStats } from './stats.ts';
 import './accounts.ts';
 import './publications.ts';
 
@@ -45,6 +46,8 @@ Meteor.startup(async () => {
   await backfillAsync();
   // After the backfills: the most-won list groups on `winnerUserId`, which they fill in.
   await buildHighscores();
+  // Only a card on the ranking page, so its failure must not stop the boot.
+  await buildStats().catch((err) => console.error('Could not build the site stats', err));
 
   // A game whose turn died with the previous process is picked up here rather than at the
   // first cron tick — with the same stall threshold, which is what keeps a booting

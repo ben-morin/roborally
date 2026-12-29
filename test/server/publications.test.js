@@ -22,6 +22,7 @@ import { Games } from '../../collections/games.ts';
 import { Highscores } from '../../collections/highscores.ts';
 import { JoinRequests } from '../../collections/joinRequests.ts';
 import { Players } from '../../collections/players.ts';
+import { Stats } from '../../collections/stats.ts';
 import { GameState } from '../../both/gamestate.ts';
 import { markBooted } from '../../server/boot.ts';
 import { insertGame, insertPlayer } from '../helpers/fixtures.js';
@@ -45,6 +46,7 @@ describe('publication registration', () => {
       'joinRequests',
       'onlineUsers',
       'players',
+      'stats',
       'userNames',
     ]);
   });
@@ -749,5 +751,23 @@ describe('highscores', () => {
     await Highscores.insertAsync({ type: 'mostPlayed', name: 'bob', value: 7, rank: 1 });
 
     expect((await runPublication('highscores')).fetch()).toHaveLength(2);
+  });
+});
+
+describe('stats', () => {
+  beforeEach(() => Stats.insertAsync({ _id: 'site', games: 3 }));
+
+  it('sends a logged-out subscriber nothing, and marks it ready', async () => {
+    logout();
+    const ready = vi.fn();
+
+    expect(await runPublication('stats', { ready })).toBeUndefined();
+    expect(ready).toHaveBeenCalled();
+  });
+
+  it('publishes the one document to a signed-in user', async () => {
+    await loginAs('viewer');
+
+    expect((await runPublication('stats')).fetch()).toEqual([{ _id: 'site', games: 3 }]);
   });
 });

@@ -1,4 +1,4 @@
-// The five scheduled jobs. Each is registered at module load and none runs until
+// The six scheduled jobs. Each is registered at module load and none runs until
 // `startCron()` is called from `Meteor.startup` in server/main.ts, after the backfills and the
 // boot-time stalled-turn sweep. Nothing else in the app touches quave:synced-cron.
 import { SyncedCron } from 'meteor/quave:synced-cron';
@@ -13,6 +13,7 @@ import { Players } from '../collections/players.ts';
 import { bootGraceMs, inBootGrace } from './boot.ts';
 import { buildHighscores } from './highscores.ts';
 import { resumeStalledTurnsAsync, STALL_MS } from './resume.ts';
+import { buildStats } from './stats.ts';
 
 export function startCron() {
   SyncedCron.start();
@@ -36,6 +37,15 @@ SyncedCron.add({
   job: async () => {
     console.log('CRON: Building highscore lists');
     await buildHighscores();
+  },
+});
+
+SyncedCron.add({
+  name: 'Build site stats',
+  schedule: (parser) => parser.text('every 1 hour'),
+  job: async () => {
+    console.log('CRON: Building site stats');
+    await buildStats();
   },
 });
 

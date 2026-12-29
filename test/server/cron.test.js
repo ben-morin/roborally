@@ -33,6 +33,7 @@ import { BoardBox } from '../../both/board_box.ts';
 const UNSTARTED = 'Clean up unstarted games';
 const ABANDONED = 'Clean up abandoned games';
 const HIGHSCORES = 'Build highscore lists';
+const STATS = 'Build site stats';
 const STALLED = 'Recover stalled programming timers';
 const RESUME = 'Recover stalled turns';
 
@@ -72,9 +73,17 @@ afterEach(() => {
 });
 
 describe('registration', () => {
-  it('registers all five jobs on the documented schedules', () => {
-    expect(registeredCronJobs()).toEqual([HIGHSCORES, UNSTARTED, STALLED, RESUME, ABANDONED]);
+  it('registers all six jobs on the documented schedules', () => {
+    expect(registeredCronJobs()).toEqual([
+      HIGHSCORES,
+      STATS,
+      UNSTARTED,
+      STALLED,
+      RESUME,
+      ABANDONED,
+    ]);
     expect(cronSchedule(HIGHSCORES)).toBe('every 1 hour');
+    expect(cronSchedule(STATS)).toBe('every 1 hour');
     expect(cronSchedule(UNSTARTED)).toBe('every 5 minutes');
     expect(cronSchedule(STALLED)).toBe('every 1 minute');
     expect(cronSchedule(RESUME)).toBe('every 1 minute');

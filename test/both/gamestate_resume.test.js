@@ -216,6 +216,10 @@ async function finalState() {
 // A step is far shorter than that clock, so the overshoot cannot reach its expiry.
 const STEP_MS = 1000;
 
+// A crash test plays the turn once per write, over a hundred times, which takes longer than
+// vitest's 5 s on a busy machine. A test cut off there runs on and breaks the next one too.
+const CRASH_TEST_MS = 30_000;
+
 async function drive(fn) {
   let settled = false;
   const done = () => {
@@ -304,7 +308,8 @@ describe.each(SCENARIOS)('%s', (_name, seed, expectEnd, crashFrom, expectAfterLa
         }
         expect(recovered, `crash ${when} write #${index}`).toEqual(reference.state);
       }
-    }
+    },
+    CRASH_TEST_MS
   );
 
   // Two drivers entering the turn together — a double-clicked start, a timer-0 submit
@@ -480,7 +485,8 @@ describe.each([
           leftOver ? [APPROVED_ROW] : []
         );
       }
-    }
+    },
+    CRASH_TEST_MS
   );
 
   it('a crash after the seat, replayed with the guest offline inside the boot grace, passes the guest over until the next deal', async () => {

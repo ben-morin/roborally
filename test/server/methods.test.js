@@ -31,6 +31,7 @@ import {
   joinRequestId,
 } from '../../collections/joinRequests.ts';
 import { Players } from '../../collections/players.ts';
+import { Stats } from '../../collections/stats.ts';
 
 const call = (name, ...args) => Meteor.callAsync(name, ...args);
 
@@ -111,12 +112,21 @@ describe('method registration', () => {
   // direct client write. `Games` was the exception until `cancelGame` replaced the lobby's
   // `Games.remove(id)` — that rule let the owner delete a game document and orphan its
   // players, cards, deck and chat, and it is gone now. Five declare an all-false block;
-  // `Games` and `JoinRequests` declare none, and a collection with no block at all is
+  // `Games`, `JoinRequests` and `Stats` declare none, and a collection with no block at all is
   // denied by default, so both shapes pass; what fails is a callback that says yes. Rules
   // are registered at import time and survive resetFakeCollections, so this reads what the
-  // seven modules actually declared.
+  // eight modules actually declared.
   it('lets no collection be written from the client', () => {
-    for (const collection of [Cards, Chat, Decks, Games, Highscores, JoinRequests, Players]) {
+    for (const collection of [
+      Cards,
+      Chat,
+      Decks,
+      Games,
+      Highscores,
+      JoinRequests,
+      Players,
+      Stats,
+    ]) {
       for (const rules of collectionRules(collection).allow) {
         // Two arguments covers all three callbacks: `update` also takes the field names and
         // the modifier, and none of these reads past the document.

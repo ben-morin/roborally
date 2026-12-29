@@ -63,13 +63,14 @@ describe('the pages', () => {
     expect(panels()).toHaveLength(3);
   });
 
-  it('/ranking is the ranking, a tab per list, with the chat on the right', () => {
+  it('/ranking is the ranking, a tab per list, with the stats on the right and no chat', () => {
     open('/ranking');
 
     expect(screen.getByRole('heading', { name: 'Ranking' })).toBeVisible();
     expect(screen.getByRole('tab', { name: 'Most wins' })).toBeVisible();
     expect(screen.getByRole('tab', { name: 'Most games' })).toBeVisible();
-    expect(rightPanel()).toContainElement(screen.getByRole('heading', { name: 'Chat' }));
+    expect(rightPanel()).toContainElement(screen.getByRole('heading', { name: 'Stats' }));
+    expect(screen.queryByRole('heading', { name: 'Chat' })).toBeNull();
     expect(panels()).toHaveLength(2);
   });
 
@@ -145,8 +146,8 @@ describe('the pages', () => {
         expect(router.state.location.pathname).toBe('/ranking');
       });
 
-      it.each(['/', '/ranking'])("keeps the site's chat in the page on %s", (path) => {
-        open(path);
+      it("keeps the site's chat in the page on the game list", () => {
+        open('/');
 
         expect(screen.getByRole('heading', { name: 'Chat' }).closest('.panel')).toBeVisible();
         expect(screen.queryByRole('button', { name: 'Open the chat' })).toBeNull();

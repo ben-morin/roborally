@@ -1,13 +1,13 @@
 // The ranking: one list at a time, its top three on a podium and the rest in rows under it.
 // Both lists are rebuilt server-side into one collection and told apart by `type`.
-import { useRef, useState } from 'react';
-import type { KeyboardEvent } from 'react';
+import { useState } from 'react';
 import { useFind } from 'meteor/react-meteor-data';
 import { Highscores } from '../../../collections/highscores.ts';
 import { formatFullDate } from '../../helper/datehelper.ts';
 import { rankPlaces } from '../../lib/ranking.ts';
 import type { Medal } from '../../lib/ranking.ts';
 import { robotSrc } from '../../lib/robotPictures.ts';
+import { PillTabs } from '../layout/PillTabs.tsx';
 
 interface List {
   type: string;
@@ -34,12 +34,7 @@ const LISTS: List[] = [
   },
 ];
 
-// Board select's pill tabs.
-const TABLIST = 'inline-flex gap-1 rounded-full bg-raised p-1';
-const TAB =
-  'h-9 max-md:h-11 max-md:px-3 cursor-pointer rounded-full border-0 px-[18px] text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal';
-const TAB_ACTIVE = 'bg-teal text-navy';
-const TAB_IDLE = 'bg-transparent text-white/70 hover:bg-raised-hover hover:text-white';
+const TABS = LISTS.map(({ type, label }) => ({ id: type, label, controls: 'ranking-list' }));
 
 const PODIUM = 'mx-auto mt-10 mb-0 grid w-full max-w-150 list-none grid-cols-3 items-end gap-4 p-0';
 const PLACE = 'flex min-w-0 flex-col items-center';
@@ -115,9 +110,8 @@ const STEPS = [
 ];
 
 export function Ranking() {
-  const [shown, setShown] = useState(0);
-  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
-  const list = LISTS[shown];
+  const [shown, setShown] = useState(LISTS[0].type);
+  const list = LISTS.find((item) => item.type === shown) ?? LISTS[0];
   const rows = useFind(
     () => Highscores.find({ type: list.type }, { sort: { rank: 1 } }),
     [list.type]
@@ -127,41 +121,17 @@ export function Ranking() {
   // A count's hover text is the day it was reached, as a relative time's is its date.
   const reached = (at: number | undefined) => (at ? formatFullDate(at) : undefined);
 
-  function onTabKeys(event: KeyboardEvent<HTMLButtonElement>, index: number) {
-    const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
-    if (step === 0) return;
-    event.preventDefault();
-    const next = (index + step + LISTS.length) % LISTS.length;
-    setShown(next);
-    tabRefs.current[next]?.focus();
-  }
-
   return (
     <>
       <h2 className="mt-0 text-[22px]">Ranking</h2>
       <hr className="star-well mt-3 mb-7" />
-      <div role="tablist" aria-label="Ranking lists" className={TABLIST}>
-        {LISTS.map((item, index) => (
-          <button
-            key={item.type}
-            type="button"
-            role="tab"
-            id={`ranking-tab-${item.type}`}
-            aria-selected={index === shown}
-            aria-controls="ranking-list"
-            // Roving tabindex: the tablist is one stop, and the arrows move within it.
-            tabIndex={index === shown ? 0 : -1}
-            ref={(element) => {
-              tabRefs.current[index] = element;
-            }}
-            className={`${TAB} ${index === shown ? TAB_ACTIVE : TAB_IDLE}`}
-            onClick={() => setShown(index)}
-            onKeyDown={(event) => onTabKeys(event, index)}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
+      <PillTabs
+        label="Ranking lists"
+        tabs={TABS}
+        active={list.type}
+        onPick={setShown}
+        idPrefix="ranking-tab"
+      />
       <div role="tabpanel" id="ranking-list" aria-labelledby={`ranking-tab-${list.type}`}>
         {places.length === 0 ? (
           <p className={NOTE}>{list.empty}</p>

@@ -6,6 +6,7 @@ import { Games } from '../collections/games.ts';
 import { Highscores } from '../collections/highscores.ts';
 import { JOIN_REQUEST_STATUS, JoinRequests } from '../collections/joinRequests.ts';
 import { Players } from '../collections/players.ts';
+import { Stats } from '../collections/stats.ts';
 import { nudgeGameAsync } from './resume.ts';
 
 // Games, a game, its chat and its players go to signed-in users only, as the views that read
@@ -208,4 +209,10 @@ Meteor.publish('joinRequests', async function (gameId: string) {
 
 Meteor.publish('highscores', function () {
   return Highscores.find();
+});
+
+// To signed-in users only: a visitor sees the landing card on every page.
+Meteor.publish('stats', function () {
+  if (!this.userId) return this.ready();
+  return Stats.find();
 });
