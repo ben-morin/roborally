@@ -389,6 +389,14 @@ function RespawnOption({
   );
 }
 
+type PlacedPlayer = Player & { start: NonNullable<Player['start']>; robotId: string };
+
+// `startGame` writes both at once. Until then, and a board can be opened before, by its address
+// or just as the game starts, there is no robot to draw.
+function isPlaced(player: Player): player is PlacedPlayer {
+  return player.start !== undefined && player.robotId !== undefined;
+}
+
 export function Board() {
   const gameId = useRouteParam('_id');
   const game = useTracker(() => (gameId ? Games.findOne(gameId) : undefined), [gameId]);
@@ -396,6 +404,7 @@ export function Board() {
   // Unfiltered by game on purpose, as the helper this replaces was: the `players`
   // publication sends one game's seats, so the local collection is that game's.
   const players = useFind<Player>(() => Players.find()) ?? [];
+  const placed = players.filter(isPlaced);
   // Each player's current name, for the robots' alt text and the announce card's label.
   const names = useTracker(
     () => new Map(players.map((player) => [player._id, accountName(player.userId)])),
@@ -475,7 +484,7 @@ export function Board() {
   // each other. Without one, the start is the previous tile.
   useLayoutEffect(() => {
     if (!showBoard) return;
-    for (const player of players) {
+    for (const player of placed) {
       const previous = lastKnown.current.get(player._id);
       const { x, y } = player.position;
       lastKnown.current.set(player._id, { x, y });
@@ -609,24 +618,22 @@ export function Board() {
         {/* The parking row's floor; game.css draws it. Before the robots, so they sit on it. */}
         <div className="scrapyard" aria-hidden="true" />
         <br />
-        {players
+        {placed
           .filter((player) => player.lives > 0)
           .map((player) => (
             <div
               key={player._id}
               className={`marker m${player.robotId}`}
-              // `start` is written when the game starts, before a board can be on screen.
-              style={at(position(tileSize, player.start!.x, player.start!.y))}
+              style={at(position(tileSize, player.start.x, player.start.y))}
             >
               <img
-                // Written with `start`, when the game starts.
-                src={markerSrc(player.robotId!)}
+                src={markerSrc(player.robotId)}
                 alt={`respawn location ( ${you(player)} )`}
                 draggable={false}
               />
             </div>
           ))}
-        {players.map((player) => (
+        {placed.map((player) => (
           // `robot` and `r<robotId>` are contract: the browser journey waits for `.robot.r0`.
           <div
             key={player._id}
@@ -640,8 +647,7 @@ export function Board() {
           >
             {/* Powered down is a picture of its own, so its symbol turns with the robot. */}
             <img
-              // Written when the game starts, or when a late seat is taken: before a robot is drawn.
-              src={robotSrc(player.robotId!, {
+              src={robotSrc(player.robotId, {
                 off: player.isPoweredDown(),
                 shape: robotShapeFor(game.robotShape, preferredShapes.get(player._id)),
               })}

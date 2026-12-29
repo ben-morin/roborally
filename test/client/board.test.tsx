@@ -270,6 +270,26 @@ describe('tile geometry', () => {
 });
 
 describe('robots', () => {
+  it('draws no robot before the start gives it a place, and no glide to that place', async () => {
+    const { player } = await openBoard({
+      game: { started: false },
+      player: { robotId: undefined, start: undefined, position: { x: -1, y: -1 } },
+    });
+    const { container, rerender } = renderAt(<Board />);
+
+    expect(container.querySelectorAll('.tile').length).toBeGreaterThan(0);
+    expect(container.querySelector('.robot, .marker')).toBeNull();
+
+    await Players.updateAsync(player._id, {
+      $set: { robotId: '0', start: { x: 4, y: 14, direction: 0 }, position: { x: 4, y: 14 } },
+    });
+    rerender(<Board />);
+
+    expect(container.querySelector('.robot.r0')).toHaveStyle({ left: `${4 * TILE}px` });
+    expect(container.querySelector('.marker.m0')).toBeInTheDocument();
+    expect(animate).not.toHaveBeenCalled();
+  });
+
   it('places each robot on its tile and names the caller "You"', async () => {
     const { game } = await openBoard({ player: { position: { x: 3, y: 4 } } });
     await insertPlayer(game._id, {
