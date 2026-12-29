@@ -25,7 +25,7 @@ receive or to decline.
    All four must be clean. `format` rewrites files, so re-check `git status` afterwards. The
    browser smoke test (`meteor npm run test:e2e`, see [tests](#tests)) is optional locally — CI
    runs it on every PR — but worth a run if you touched the build config, a stylesheet or a
-   template.
+   component.
 
 5. **Open a pull request against `main`.** Say what changed and why. If it fixes an issue, link it.
 6. **CI runs automatically** — lint, typecheck, format, the vitest suite, the browser smoke test,
@@ -34,14 +34,14 @@ receive or to decline.
 
 Some things worth knowing:
 
-- **`Rules.pdf` is the reference, not the whole story.** RoboRally is an existing board game and
-  the rulebook in the repo is what the game aims at. The port does already differ from it in
-  places — some deliberate, some forced by the limits of the implementation — and those are meant
-  to be revisited over time. So a mismatch is not automatically a bug: please open an issue and
+- **The official rulebook is the reference, not the whole story.** RoboRally is an existing board
+  game and its rulebook (not included in the repo) is what the game aims at. The port does already
+  differ from it in places — some deliberate, some forced by the limits of the implementation — and
+  those are meant to be revisited over time. So a mismatch is not automatically a bug: please open an issue and
   ask before "correcting" one, since the existing behaviour may be load-bearing.
 - **Match the surrounding style.** No implicit globals — every shared symbol is an ES module
-  export, and ESLint treats `no-undef` as an error. The game model, engine, methods and server are
-  TypeScript; see [types](#types).
+  export, and ESLint treats `no-undef` as an error. The app is TypeScript, client and
+  server; see [types](#types).
 - **Tests are welcome** anywhere, and expected for game-logic changes. The suite needs no Meteor
   and no MongoDB, so adding a case is cheap.
 - **Releases are cut by the maintainer.** You do not need to bump a version or tag anything.
@@ -49,8 +49,8 @@ Some things worth knowing:
 
 ## development setup
 
-Requires Meteor 3.5. `meteor npm` and `meteor node` run npm and node from Meteor's own toolchain,
-which is what the scripts below expect.
+Requires Meteor; the release is pinned in `.meteor/release`. `meteor npm` and `meteor node` run npm
+and node from Meteor's own toolchain, which is what the scripts below expect.
 
 ```
 meteor npm install
@@ -129,8 +129,8 @@ meteor npm run test:e2e
 
 One [Playwright](https://playwright.dev) journey, `test/e2e/smoke.spec.js`: a fresh account signs
 up, creates a game, changes the board, starts a solo game, programs five cards and watches the first
-register resolve, with one computed-style assertion per stylesheet layer and a check that the
-browser logged no errors. It is the only test that sees the build.
+register resolve. Along the way it checks that every stylesheet layer applies, that the lobby and
+the board page fit a phone, and that the browser logged no unexpected errors. It is the only test that sees the build.
 
 `test:e2e` starts `meteor run --settings test/e2e/settings.json` itself, waits for port 3000, runs
 the journey and shuts the server down again — about 15 seconds when the build cache is warm. Port
@@ -150,9 +150,9 @@ run `e2e:install` again so the browser matches.
 meteor npm run typecheck
 ```
 
-`both/`, `collections/`, `server/` and `client/lib/` are TypeScript under `strict`, checked by
-`tsc --noEmit` against the root `tsconfig.json`. The build does not type-check — SWC only strips
-types — so this script is the only thing that catches a type error, and CI runs it on every PR.
+`both/`, `collections/`, `server/`, `client/` and the component tests are TypeScript under `strict`,
+checked by `tsc --noEmit` against the root `tsconfig.json`. The build does not type-check — SWC only
+strips types — so this script is the only thing that catches a type error, and CI runs it on every PR.
 Three conventions to match:
 
 - **Import specifiers name the real file**, extension included: `import { Tile } from './tile.ts'`.
@@ -160,8 +160,8 @@ Three conventions to match:
   updating every importer, tests included.
 - **No `any`.** `@typescript-eslint/no-explicit-any` is an error, and a `!`, an `as` or a
   `@ts-expect-error` wants a one-line comment saying why it is safe.
-- **Only the client entry point is JavaScript** — `client/main.js` — and so are the older tests
-  under `test/`. Every component under `client/views/` is `.tsx`, `client/helper/` and
+- **Only the client entry point is JavaScript** — `client/main.js` — and so are the tests
+  under `test/` that render no component. Every component under `client/views/` is `.tsx`, `client/helper/` and
   `client/lib/` are `.ts`, and every component test is `.tsx` and type-checked. Match what is
   already in the directory you are adding to.
 
@@ -189,7 +189,7 @@ Three GitHub Actions workflows gate a change, in `.github/workflows/` (a fourth,
 
 - `ci.yml` — on every push to `main` and every PR. Runs `npm ci`, `npm run lint`,
   `npm run typecheck`, `npm run format:check` and `npm test` on Node 26. No Meteor, no Docker, no
-  MongoDB: `tsc` and the vitest suite both run under plain `npm`, so the job takes well under a
+  MongoDB: `tsc` and the vitest suite both run under plain `npm`, so the job takes about a
   minute.
 - `image.yml` — on every PR, builds the production `Dockerfile` for `linux/amd64` and throws the
   result away. This is the only check that catches a broken `meteor build`; the vitest suite
@@ -200,7 +200,6 @@ Three GitHub Actions workflows gate a change, in `.github/workflows/` (a fourth,
   two minutes end to end, most of it downloads. The HTML report is uploaded as a workflow artifact;
   after a failure it carries the trace.
 
-Dependabot runs weekly against npm and the actions, grouped into one PR per group. `@rspack/cli`
-and `@rspack/core` majors are ignored — Rspack 2 breaks `meteor build`, because `@meteorjs/rspack`
-still emits `meteor/<package>` externals as bare identifiers under it. The reason and the removal
-condition are in `.github/dependabot.yml`.
+Dependabot runs weekly against npm and the actions, grouped into one PR per group. `typescript`
+majors are ignored, because `typescript-eslint` does not accept TypeScript 7 yet. The reason and the
+removal condition are in `.github/dependabot.yml`.

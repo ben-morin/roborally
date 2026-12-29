@@ -4,7 +4,7 @@ name: E2E
 # runs `meteor run` on the runner, drives a real Chromium through sign-up → create game →
 # start → a resolved register, and asserts one computed style per stylesheet layer. Kept
 # out of ci.yml on purpose — that workflow promises "no Meteor toolchain, no MongoDB" and
-# finishes in half a minute; this one installs Meteor and takes minutes.
+# finishes in about a minute; this one installs Meteor and takes minutes.
 #
 # `CI=true` is set by GitHub, and test/e2e/playwright.config.js keys off it: one retry
 # (shown as "flaky" in the report, so it cannot hide a real failure), `forbidOnly`, a

@@ -1,8 +1,8 @@
 import { expect, test } from '@playwright/test';
 
 // The one browser journey. It is the only test that sees the build: a broken
-// rspack.config.js, a stylesheet that stopped applying, a Blaze template whose helper
-// renamed a field, a route that renders nothing — the vitest suite cannot see any of
+// rspack.config.js, a stylesheet that stopped applying, a component that breaks
+// only in the real bundle, a route that renders nothing — the vitest suite cannot see any of
 // those, because it never builds a bundle. Keep it to one journey, host only, one player:
 // a solo game on the `default` board (min_player 1) plays a full register in one browser
 // context, and in an untimed game, which this one is, the 30 s programming timer never
