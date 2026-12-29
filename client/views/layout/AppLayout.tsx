@@ -31,7 +31,7 @@ function Navbar({ signedIn }: { signedIn: boolean }) {
   const admin = useIsAdmin();
 
   return (
-    <nav className="absolute top-0 right-0 left-0 z-10 h-14 bg-navy max-md:h-11 shadow-[0_4px_6px_-1px_rgba(0,0,0,.1)]">
+    <nav className="fixed inset-x-0 top-0 z-10 h-14 bg-navy-deep shadow-navbar max-md:h-11">
       <div className="mx-auto flex h-full max-w-[1440px] items-center justify-between px-4 max-md:px-3 lg:px-6">
         <NavLink
           to={paths.gameList()}

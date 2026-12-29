@@ -17,6 +17,13 @@
      make the board shorter, go, and come back, forever. */
   html {
     scrollbar-gutter: stable;
+    /* Keeps a focused control out from under the fixed navbar. */
+    scroll-padding-top: 72px;
+  }
+  @media (width < 48rem) {
+    html {
+      scroll-padding-top: 56px;
+    }
   }
   body {
     /* The teal ground the panels sit on, and the white text on them. */
@@ -127,12 +134,14 @@
      itself only when the reader's own panel leaves the list under it no room. */
   .board-page > .right-panel {
     position: sticky;
-    /* 88px less the footer and its margin, so it ends level with a wide board's panel. */
-    top: 32px;
+    /* 16px under the navbar, where it also stands before any scroll. */
+    top: 72px;
     flex: none;
     box-sizing: content-box;
     width: var(--side);
-    max-height: min(var(--column-height, 100dvh) + 74px, 100dvh - 88px);
+    /* 128px: the 72px over it, the page's foot and the footer. Taller, the end of the page
+       would push its top under the navbar. */
+    max-height: min(var(--column-height, 100dvh) + 74px, 100dvh - 128px);
     margin-inline: -16px;
     padding-inline: 16px;
     display: flex;
@@ -201,7 +210,7 @@
     }
     .board-page > .panel {
       min-width: 0;
-      padding: 6px 0 0;
+      padding: 8px 0 0;
       border-bottom: 3px solid var(--color-teal);
     }
     .board-page > .right-panel {
@@ -319,6 +328,8 @@
   --radius-control: 8px;
   --radius-card: 6px;
   --shadow-panel: 0 16px 40px -20px rgba(0, 0, 0, 0.5);
+  /* Dark enough to show on a navy panel that scrolls under the navbar. */
+  --shadow-navbar: 0 4px 14px rgba(0, 0, 0, 0.55);
 
   /* The programming timer's pill in its last five seconds. */
   --animate-timer-pulse: timer-pulse 1s ease-in-out infinite;

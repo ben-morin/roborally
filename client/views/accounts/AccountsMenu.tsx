@@ -45,8 +45,9 @@ const PROFILE_SAVED_VERIFY =
 const NEEDS_PASSWORD = 'Type your current password to change your email.';
 
 // The panel sits in the navbar's uppercase display-font list, so it resets all of that.
+// It scrolls by itself: the navbar is fixed, so the page cannot bring a cut-off end into view.
 const PANEL =
-  'absolute top-[calc(100%+10px)] right-0 z-20 w-[320px] max-w-[calc(100vw-24px)] rounded-panel border border-line bg-navy-deep p-5 text-left font-sans text-base font-normal tracking-normal normal-case shadow-[0_24px_60px_-24px_rgba(0,0,0,.7)]';
+  'absolute top-[calc(100%+10px)] right-0 z-20 max-h-[calc(100dvh-70px)] w-[320px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-panel border border-line bg-navy-deep p-5 text-left font-sans text-base font-normal tracking-normal normal-case shadow-[0_24px_60px_-24px_rgba(0,0,0,.7)]';
 const LABEL = 'mb-2 block text-xs font-semibold tracking-[.08em] text-muted uppercase';
 // 16px letters on a phone: iOS zooms the page into a field with smaller ones.
 const INPUT =
