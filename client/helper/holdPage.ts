@@ -1,7 +1,7 @@
 // Keeps a finger on a full-screen layer from scrolling the page behind it.
 
 /**
- * Lets a drag on `element` scroll the `.messages` list in it and nothing else. With its keyboard
+ * Lets a drag on `element` scroll the `.messages` list or the `.sheet-body` in it and nothing else. With its keyboard
  * up, an iPhone scrolls the page whatever `overflow: hidden` on it says.
  */
 export function holdPage(element: HTMLElement) {
@@ -17,7 +17,8 @@ export function holdPage(element: HTMLElement) {
     const down = touch.clientY - lastY;
     lastY = touch.clientY;
 
-    const list = event.target instanceof Element ? event.target.closest('.messages') : null;
+    const list =
+      event.target instanceof Element ? event.target.closest('.messages, .sheet-body') : null;
     const room = list
       ? down > 0
         ? list.scrollTop

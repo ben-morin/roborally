@@ -39,8 +39,8 @@
   html:has(.chat-window) {
     scrollbar-gutter: auto;
   }
-  /* The page behind a phone's full-screen chat stays where it is. */
-  html:has(.chat-sheet[open]) {
+  /* The page behind a phone's full-screen layer stays where it is. */
+  html:has(.phone-sheet[open]) {
     overflow: hidden;
   }
   body {
@@ -49,7 +49,7 @@
     color: #fff;
   }
   /* An iPhone shows the ground around the bar over its keyboard, where no element reaches. */
-  html:has(.chat-sheet[open]) body {
+  html:has(.phone-sheet[open]) body {
     background-color: var(--color-navy);
   }
   a {

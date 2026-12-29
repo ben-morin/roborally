@@ -1,4 +1,4 @@
-// The part of the window a phone's keyboard leaves in view, for the full-screen chat.
+// The part of the window a phone's keyboard leaves in view, for a full-screen layer.
 
 /**
  * Keeps `--view-top` and `--view-height` on the element, in pixels. An iPhone's keyboard covers
@@ -10,7 +10,7 @@ export function trackViewport(element: HTMLElement) {
   if (!view) return () => {};
 
   const measure = () => {
-    // Times the zoom, or a pinch would resize the chat; zoomed, the offset is where the reader
+    // Times the zoom, or a pinch would resize the layer; zoomed, the offset is where the reader
     // looks, and not the keyboard's doing.
     const top = Math.abs(view.scale - 1) < 0.01 ? view.offsetTop : 0;
     element.style.setProperty('--view-top', `${Math.round(top)}px`);
