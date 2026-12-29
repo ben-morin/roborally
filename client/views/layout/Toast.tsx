@@ -15,12 +15,14 @@ const DISMISS =
 export interface ToastProps {
   /** Where it slides in from. */
   from: 'above' | 'below';
+  /** How long it stays, in milliseconds. */
+  ms?: number;
   onExpired: () => void;
   onDismiss: () => void;
   children: ReactNode;
 }
 
-export function Toast({ from, onExpired, onDismiss, children }: ToastProps) {
+export function Toast({ from, ms = TOAST_MS, onExpired, onDismiss, children }: ToastProps) {
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [expired, setExpired] = useState(false);
@@ -28,9 +30,9 @@ export function Toast({ from, onExpired, onDismiss, children }: ToastProps) {
 
   useEffect(() => {
     if (held) return;
-    const timer = setTimeout(() => setExpired(true), TOAST_MS);
+    const timer = setTimeout(() => setExpired(true), ms);
     return () => clearTimeout(timer);
-  }, [held]);
+  }, [held, ms]);
 
   // Its own state, so that the timer does not restart with the parent's every render.
   useEffect(() => {

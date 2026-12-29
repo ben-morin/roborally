@@ -81,6 +81,13 @@ Meteor.publish('userNames', function () {
   );
 });
 
+// The reader's own settings that nobody else needs. Meteor sends a user their own `profile`,
+// `emails` and `username` by itself, and no other field.
+Meteor.publish('ownSettings', function () {
+  if (!this.userId) return this.ready();
+  return Meteor.users.find({ _id: this.userId }, { fields: { chatToastSeconds: 1 } });
+});
+
 // Every account, for the admin user manager. Same rule as `onlineUsers`: the projection is
 // what keeps `services` (password hash, login, reset and verification tokens) on the
 // server, and `lastLogin` is cut down to its date — the IP address and user agent stay too.

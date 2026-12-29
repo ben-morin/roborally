@@ -1,6 +1,7 @@
 import './config.ts';
 import { createMethod } from 'meteor/jam:method';
 import { buildHighscoresAsync } from '../gamestate.ts';
+import { isChatToastSeconds } from '../chatToasts.ts';
 import { checkNameAsync, getUsername, isAdminUser, isAllowedEmail } from '../permissions.ts';
 import { isRobotShape } from '../robotShapes.ts';
 import type { Doc } from '../schemas/infer.ts';
@@ -11,7 +12,7 @@ import { Highscores } from '../../collections/highscores.ts';
 // exists — `isEmailAvailable` from the "forgot password" panel, `resendVerificationEmail`
 // from the unverified-email one — so jam:method's built-in logged-in check has to be
 // switched off for them. `updateProfile` is the signed-in user's own Edit profile, and
-// `setRobotShape` the robot shape kept beside it.
+// `setRobotShape` and `setChatToastSeconds` the two preferences kept beside it.
 //
 // None may ever run on the client: they read `process.env` or call server-only `Accounts`
 // APIs. The global `serverOnly: true` in ./config.ts is what keeps them off it — no client
@@ -172,5 +173,15 @@ export const setRobotShape = createMethod({
     // that only rebuilds once more than needed.
     const listed = await Highscores.find({ name: getUsername(user) }).countAsync();
     if (listed > 0) await buildHighscoresAsync();
+  },
+});
+
+export const setChatToastSeconds = createMethod({
+  name: 'setChatToastSeconds',
+  validate: checkArgsWith(schemas.setChatToastSeconds),
+  async run({ seconds }: Doc<typeof schemas.setChatToastSeconds>) {
+    if (!isChatToastSeconds(seconds)) throw new Meteor.Error(400, 'Unknown chat pop-up time.');
+    // `open: false` from ./config.ts, so the logged-in check has already run and there is a user.
+    await Meteor.users.updateAsync(this.userId!, { $set: { chatToastSeconds: seconds } });
   },
 });

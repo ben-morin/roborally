@@ -149,6 +149,7 @@ export function AppLayout() {
   // One subscription for every <UserName> on the page; one each would be one per chat line.
   // Made at sign-in, so its readiness never covers a feed the server has not sent yet.
   const namesLoading = useSubscribe(signedIn ? 'userNames' : undefined);
+  useSubscribe(signedIn ? 'ownSettings' : undefined);
   // No name is the route table's catch-all, whose page has a visitor's version of its own.
   const known = useRouteName() !== undefined;
 

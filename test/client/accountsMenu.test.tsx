@@ -22,6 +22,7 @@ import {
   resendVerificationEmail,
   resetPassword,
   resetToken,
+  setChatToastSeconds,
   setRobotShape,
   updateProfile,
 } from '../../client/views/accounts/accountsApi.ts';
@@ -41,6 +42,7 @@ vi.mock('../../client/views/accounts/accountsApi.ts', () => ({
   resetPassword: vi.fn(),
   changePassword: vi.fn(),
   updateProfile: vi.fn(),
+  setChatToastSeconds: vi.fn(),
   setRobotShape: vi.fn(),
   verifyEmail: vi.fn(),
   resetToken: { get: vi.fn(() => null), set: vi.fn() },
@@ -619,7 +621,7 @@ describe('AccountsMenu edit profile, your robot', () => {
   };
   const save = () => userEvent.click(screen.getByRole('button', { name: 'Save profile' }));
 
-  it('offers the four shapes under Email, the stored one checked, then the hint', async () => {
+  it('offers the four shapes under Email, the stored one checked', async () => {
     await profileForm('drop');
 
     expect(
@@ -628,7 +630,6 @@ describe('AccountsMenu edit profile, your robot', () => {
         .map((r) => r.textContent)
     ).toEqual(['Plow', 'Dart', 'Drop', 'Rover']);
     expect(checked()).toEqual(['Drop']);
-    expect(screen.getByText('For games with Robots set to Player profile.')).toBeVisible();
     for (const picture of group().querySelectorAll('img')) {
       expect(picture).toHaveAttribute('alt', '');
       expect(picture).toHaveAttribute('draggable', 'false');
@@ -905,5 +906,70 @@ describe('accountsApi link registration', () => {
     const done = vi.fn<() => void>();
     hooks.resetPasswordLink[0]('url-token', done);
     expect(api.resetToken.get()).toEqual({ token: 'url-token', done });
+  });
+});
+
+describe('AccountsMenu edit profile, chat pop-ups', () => {
+  async function profileForm(chatToastSeconds?: number) {
+    await loginAs({
+      profile: { name: 'ben' },
+      emails: [{ address: 'ben@example.com', verified: true }],
+      chatToastSeconds,
+    });
+    render(<AccountsMenu />);
+    await userEvent.click(screen.getByRole('link', { name: 'ben' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Edit profile' }));
+  }
+  const group = () => screen.getByRole('radiogroup', { name: 'Chat pop-ups' });
+  const save = () => userEvent.click(screen.getByRole('button', { name: 'Save profile' }));
+
+  it.each([
+    [undefined, '6s'],
+    [5, '6s'],
+    [0, 'Off'],
+    [2, '2s'],
+  ])('with %s stored, checks %s', async (stored, label) => {
+    await profileForm(stored);
+    expect(
+      within(group())
+        .getAllByRole('radio')
+        .map((r) => r.textContent)
+    ).toEqual(['Off', '2s', '4s', '6s']);
+    expect(within(group()).getByRole('radio', { checked: true })).toHaveTextContent(label);
+  });
+
+  it('explains itself and the robot in a tooltip', async () => {
+    await profileForm();
+    expect(screen.getByTitle(/^How long a new message shows/)).toContainElement(group());
+    expect(screen.getByTitle('For games with Robots set to Player profile.')).toContainElement(
+      screen.getByRole('radiogroup', { name: 'Your robot' })
+    );
+  });
+
+  it('saves a new time alone', async () => {
+    await profileForm();
+    await userEvent.click(within(group()).getByRole('radio', { name: 'Off' }));
+    await save();
+
+    await expectSavedToast();
+    expect(setChatToastSeconds).toHaveBeenCalledWith({ seconds: 0 });
+    expect(setRobotShape).not.toHaveBeenCalled();
+    expect(updateProfile).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing for the time it has', async () => {
+    await profileForm();
+    await save();
+    await expectSavedToast();
+    expect(setChatToastSeconds).not.toHaveBeenCalled();
+  });
+
+  it('shows a refusal, and keeps the form and the pick', async () => {
+    vi.mocked(setChatToastSeconds).mockRejectedValue(new Meteor.Error(400, 'No.'));
+    await profileForm();
+    await userEvent.click(within(group()).getByRole('radio', { name: '2s' }));
+    await save();
+    expect(await screen.findByRole('alert')).toHaveTextContent('No.');
+    expect(within(group()).getByRole('radio', { checked: true })).toHaveTextContent('2s');
   });
 });

@@ -45,10 +45,29 @@ describe('publication registration', () => {
       'highscores',
       'joinRequests',
       'onlineUsers',
+      'ownSettings',
       'players',
       'stats',
       'userNames',
     ]);
+  });
+});
+
+describe('ownSettings', () => {
+  it("sends the reader's own setting alone, and nothing of anybody else", async () => {
+    await loginAs({ _id: 'ann', chatToastSeconds: 4 });
+    await loginAs({ _id: 'ben', profile: { name: 'ben' }, services: {}, chatToastSeconds: 2 });
+
+    expect((await runPublication('ownSettings')).fetch()).toEqual([
+      { _id: 'ben', chatToastSeconds: 2 },
+    ]);
+  });
+
+  it('sends a logged-out subscriber nothing, and marks it ready', async () => {
+    logout();
+    const ready = vi.fn();
+    expect(await runPublication('ownSettings', { ready })).toBeUndefined();
+    expect(ready).toHaveBeenCalled();
   });
 });
 

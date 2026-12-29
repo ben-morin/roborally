@@ -1,7 +1,8 @@
 // The newest unread player lines, shown for a moment over the chat's button; on a phone the newest
-// one alone, under the navbar.
+// one alone, under the navbar. How long is the reader's own choice, and may be not at all.
 import { useState } from 'react';
 import { useTracker } from 'meteor/react-meteor-data';
+import { chatToastSecondsFor } from '../../../both/chatToasts.ts';
 import { robotShapeFor } from '../../../both/robotShapes.ts';
 import type { ChatDoc } from '../../../collections/chat.ts';
 import { Games } from '../../../collections/games.ts';
@@ -33,6 +34,12 @@ export function ChatToasts({ lines, onOpen, onDismissed, phone = false }: ChatTo
   const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
   const hide = (id: string) => setGone((before) => new Set(before).add(id));
 
+  const seconds = useTracker(() => chatToastSecondsFor(Meteor.user()?.chatToastSeconds));
+  // Off lets each line go as it comes, or they would all show once it is on again.
+  if (seconds === 0 && lines.some((line) => !gone.has(line._id))) {
+    setGone(new Set([...gone, ...lines.map((line) => line._id)]));
+  }
+
   // Cut before the filter, or an older line would come back once a newer one goes.
   const shown = lines.slice(phone ? -1 : -MAX_TOASTS).filter((line) => !gone.has(line._id));
 
@@ -42,6 +49,7 @@ export function ChatToasts({ lines, onOpen, onDismissed, phone = false }: ChatTo
         <Toast
           key={line._id}
           from={phone ? 'above' : 'below'}
+          ms={seconds * 1000}
           onExpired={() => hide(line._id)}
           onDismiss={() => {
             hide(line._id);

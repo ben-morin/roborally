@@ -14,6 +14,7 @@ import { describeError } from '../../lib/accounts.ts';
 export {
   isEmailAvailable,
   resendVerificationEmail,
+  setChatToastSeconds,
   setRobotShape,
   updateProfile,
 } from '../../../both/methods/accounts.ts';

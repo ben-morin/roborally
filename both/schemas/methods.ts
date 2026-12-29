@@ -80,6 +80,7 @@ export const schemas = {
   resendVerificationEmail: { email: String },
   updateProfile: { name: String, email: String, password: String },
   setRobotShape: { shape: String },
+  setChatToastSeconds: { seconds: Number },
   selectCard: { gameId: String, card: Number, index: Number },
   deselectCard: { gameId: String, index: Number },
   deselectAllCards: gameIdOnly,

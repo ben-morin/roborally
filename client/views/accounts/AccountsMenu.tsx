@@ -18,10 +18,12 @@ import {
 } from '../../lib/accounts.ts';
 import type { Panel, PanelAction } from '../../lib/accounts.ts';
 import { showToast } from '../../helper/toast.ts';
+import { CHAT_TOAST_CHOICES, chatToastSecondsFor } from '../../../both/chatToasts.ts';
 import { NAME_MAX } from '../../../both/displayName.ts';
 import { getUsername } from '../../../both/permissions.ts';
 import { DEFAULT_SHAPE, isRobotShape } from '../../../both/robotShapes.ts';
 import type { RobotShape } from '../../../both/robotShapes.ts';
+import { RadioGroup } from '../game/RadioGroup.tsx';
 import { RobotShapeGroup, ShapePicture } from '../game/RobotShapeGroup.tsx';
 import {
   changePassword,
@@ -34,6 +36,7 @@ import {
   resendVerificationEmail,
   resetPassword,
   resetToken,
+  setChatToastSeconds,
   setRobotShape,
   updateProfile,
 } from './accountsApi.ts';
@@ -53,7 +56,10 @@ const LABEL = 'mb-2 block text-xs font-semibold tracking-[.08em] text-muted uppe
 // 16px letters on a phone: iOS zooms the page into a field with smaller ones.
 const INPUT =
   'block h-9 w-full rounded-control border border-white/16 bg-raised px-2.5 text-sm text-white placeholder:text-muted focus:border-teal max-md:text-base';
-const HINT = 'mt-2 mb-0 text-xs leading-normal text-muted';
+const TOAST_TRACK = 'grid w-full grid-cols-4 gap-1 rounded-full bg-raised p-1';
+const TOAST_RADIOS = CHAT_TOAST_CHOICES.map((seconds) => ({
+  label: seconds === 0 ? 'Off' : `${seconds}s`,
+}));
 const VERSION = 'mt-3 mb-0 text-center text-xs text-muted';
 const BTN =
   'inline-flex h-9 w-full cursor-pointer items-center justify-center rounded-control px-3 text-sm font-semibold';
@@ -279,8 +285,8 @@ function SignInPanel({ panel, dispatch }: PanelProps) {
   );
 }
 
-// Edit profile: the Change password form's shape, with the username, the email and the
-// robot. The password field appears only while the email differs from the stored one, since
+// Edit profile: the Change password form's shape, with the username, the email, the robot and
+// the chat pop-ups. The password field appears only while the email differs from the stored one, since
 // only a new address needs it. The server checks everything again; this only spares a round
 // trip.
 function EditProfileForm({ panel, dispatch }: PanelProps) {
@@ -298,6 +304,9 @@ function EditProfileForm({ panel, dispatch }: PanelProps) {
   const [password, setPassword] = useState('');
   const [shape, setShape] = useState<RobotShape | ''>(savedShape);
   const shapeLabelId = useId();
+  const savedSeconds = chatToastSecondsFor(user?.chatToastSeconds);
+  const [seconds, setSeconds] = useState(savedSeconds);
+  const secondsLabelId = useId();
   const nameChanged = username.trim() !== storedName;
   const emailChanged = email.trim().toLowerCase() !== storedEmail.toLowerCase();
 
@@ -318,6 +327,7 @@ function EditProfileForm({ panel, dispatch }: PanelProps) {
           ? await updateProfile({ name: username, email, password: emailChanged ? password : '' })
           : { verificationSent: false };
       if (shape !== savedShape) await setRobotShape({ shape });
+      if (seconds !== savedSeconds) await setChatToastSeconds({ seconds });
       if (!verificationSent) {
         dispatch({ type: 'close' });
         showToast('Profile saved');
@@ -381,13 +391,24 @@ function EditProfileForm({ panel, dispatch }: PanelProps) {
           />
         </div>
       )}
-      {/* mb-1 and the button's mt-3 put Save profile 16px under the hint. */}
-      <div className="mb-1">
+      <div className="mb-4" title="For games with Robots set to Player profile.">
         <span id={shapeLabelId} className={LABEL}>
           Your robot
         </span>
         <RobotShapeGroup labelledBy={shapeLabelId} checked={shape} onChoose={setShape} />
-        <p className={HINT}>For games with Robots set to Player profile.</p>
+      </div>
+      {/* mb-1 and the button's mt-3 put Save profile 16px under the group. */}
+      <div className="mb-1" title="How long a new message shows in a game.">
+        <span id={secondsLabelId} className={LABEL}>
+          Chat pop-ups
+        </span>
+        <RadioGroup
+          labelledBy={secondsLabelId}
+          className={TOAST_TRACK}
+          choices={TOAST_RADIOS}
+          checked={CHAT_TOAST_CHOICES.indexOf(seconds)}
+          onChoose={(index) => setSeconds(CHAT_TOAST_CHOICES[index])}
+        />
       </div>
       <Messages panel={panel} />
       <button type="submit" className={`${PRIMARY} mt-3`}>

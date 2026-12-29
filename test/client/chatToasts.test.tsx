@@ -100,6 +100,32 @@ describe('a new line while the chat is closed', () => {
     expect(button()).toHaveAccessibleName('Open the chat, 1 new message');
   });
 
+  it("goes after the reader's own time", async () => {
+    await Meteor.users.updateAsync('me', { $set: { chatToastSeconds: 2 } });
+    view = renderAt(<ChatDock />);
+    await hear('nice shove');
+
+    pass(1999);
+    expect(toasts()).toHaveTextContent('nice shove');
+    pass(1);
+    expect(toasts()).toBeEmptyDOMElement();
+  });
+
+  it('only counts with the pop-ups off, and shows no old line once they are on', async () => {
+    await Meteor.users.updateAsync('me', { $set: { chatToastSeconds: 0 } });
+    view = renderAt(<ChatDock />);
+    await hear('nice shove');
+    expect(toasts()).toBeEmptyDOMElement();
+    expect(button()).toHaveAccessibleName('Open the chat, 1 new message');
+
+    await Meteor.users.updateAsync('me', { $set: { chatToastSeconds: 4 } });
+    refresh();
+    expect(toasts()).toBeEmptyDOMElement();
+    await hear('and another');
+    expect(toasts()).toHaveTextContent('and another');
+    expect(toasts()).not.toHaveTextContent('nice shove');
+  });
+
   it('stays while the mouse or the focus is on it', async () => {
     view = renderAt(<ChatDock />);
     await hear('nice shove');

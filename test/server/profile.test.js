@@ -316,3 +316,26 @@ describe('setRobotShape', () => {
     expect(await Chat.find({}).countAsync()).toBe(0);
   });
 });
+
+describe('setChatToastSeconds', () => {
+  const setSeconds = (seconds) => Meteor.callAsync('setChatToastSeconds', { seconds });
+
+  it('refuses an anonymous caller', async () => {
+    logout();
+    await expect(setSeconds(2)).rejects.toMatchObject({ error: 401 });
+    expect(await stored('ben')).not.toHaveProperty('chatToastSeconds');
+  });
+
+  it.each([1, 7, -2, 2.5, '2', null])('refuses a time not on the list (%j)', async (seconds) => {
+    await expect(setSeconds(seconds)).rejects.toMatchObject({ error: 400 });
+    expect(await stored('ben')).not.toHaveProperty('chatToastSeconds');
+  });
+
+  it.each([0, 2, 4, 6])('stores %i, and changes nothing else', async (seconds) => {
+    const before = await stored('ben');
+    const ann = await stored('ann');
+    await setSeconds(seconds);
+    expect(await stored('ben')).toEqual({ ...before, chatToastSeconds: seconds });
+    expect(await stored('ann')).toEqual(ann);
+  });
+});
