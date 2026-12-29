@@ -23,6 +23,7 @@ import { setSubscriptionsLoading } from '../stubs/react-meteor-data.js';
 const scrollTo = vi.fn();
 
 beforeEach(async () => {
+  localStorage.clear();
   resetFakeCollections();
   resetRouter();
   // jsdom implements no scrolling at all, so the scroll-to-newest effect needs something
@@ -69,6 +70,57 @@ describe('ChatPanel', () => {
     expect(system[0]).toHaveTextContent('me joined the game');
     // A middot stands where a player line has its name.
     expect(system[0]).toHaveTextContent(/^· me joined the game/);
+  });
+
+  it("hides a game's system lines and shows them again, and remembers the choice", async () => {
+    const { _id: gameId } = await openGame();
+    await Chat.insertAsync({ gameId, message: 'hello', submitted: 1, author: 'me' });
+    await Chat.insertAsync({ gameId, message: 'me was hit', submitted: 2 });
+    const first = renderAt(<ChatPanel />);
+    expect(screen.getByText(/was hit/)).toBeVisible();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Hide system messages' }));
+    expect(screen.queryByText(/was hit/)).toBeNull();
+    expect(screen.getByText(/hello/)).toBeVisible();
+
+    first.unmount();
+    renderAt(<ChatPanel />);
+    expect(screen.queryByText(/was hit/)).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Show system messages' }));
+    expect(screen.getByText(/was hit/)).toBeVisible();
+
+    // Another window's change, as the browser tells of it.
+    localStorage.setItem('chatSystemLines', 'hidden');
+    act(() => {
+      window.dispatchEvent(new Event('storage'));
+    });
+    expect(screen.queryByText(/was hit/)).toBeNull();
+  });
+
+  it("hides nothing in the site's chat, which has no button for it", async () => {
+    localStorage.setItem('chatSystemLines', 'hidden');
+    await Chat.insertAsync({ gameId: 'global', message: 'an old notice', submitted: 1 });
+    renderAt(<ChatPanel />);
+
+    expect(screen.getByText(/an old notice/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: /system messages/ })).toBeNull();
+  });
+
+  it('keeps the choice for the page where storage is blocked', async () => {
+    // The choice outlives this test in a module, so it ends where it began.
+    const { _id: gameId } = await openGame();
+    await Chat.insertAsync({ gameId, message: 'me was hit', submitted: 2 });
+    const blocked = () => {
+      throw new Error('blocked');
+    };
+    vi.stubGlobal('localStorage', { getItem: blocked, setItem: blocked, clear: () => {} });
+    renderAt(<ChatPanel />);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Hide system messages' }));
+    expect(screen.queryByText(/was hit/)).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Show system messages' }));
+    expect(screen.getByText(/was hit/)).toBeVisible();
+    vi.unstubAllGlobals();
   });
 
   it('shows the name in white and the message muted', async () => {

@@ -7,6 +7,7 @@ import { useSubscribe, useTracker } from 'meteor/react-meteor-data';
 import { Games } from '../../../collections/games.ts';
 import { useBeChatWindow } from '../../helper/chatWindow.ts';
 import { ChatBox } from '../chat/ChatPanel.tsx';
+import { SystemLinesButton } from '../chat/SystemLinesButton.tsx';
 import { useChatRoom } from '../chat/useChatRoom.ts';
 import { useGameFeed } from '../game/useGameFeed.ts';
 import { PopIn } from '../icons/PopIn.tsx';
@@ -71,8 +72,9 @@ function OpenChat({ gameId }: { gameId: string }) {
 
   return (
     <div ref={box} className="flex min-h-0 flex-1 flex-col">
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <h1 className="m-0 text-base">Chat</h1>
+      <div className="mb-3 flex items-center">
+        <h1 className="m-0 mr-auto text-base">Chat</h1>
+        <SystemLinesButton />
         <button
           type="button"
           className={PUT_BACK}

@@ -6,6 +6,7 @@ import { holdPage } from '../../helper/holdPage.ts';
 import { trackViewport } from '../../helper/trackViewport.ts';
 import { X } from '../icons/X.tsx';
 import { ChatBox } from './ChatPanel.tsx';
+import { SystemLinesButton } from './SystemLinesButton.tsx';
 import type { ChatRoom } from './useChatRoom.ts';
 
 // `chat-sheet` is what tailwind.css stops the page behind from scrolling by. The browser's own
@@ -23,11 +24,14 @@ export interface ChatSheetProps {
 
 export function ChatSheet({ room, open, onClose }: ChatSheetProps) {
   const sheet = useRef<HTMLDialogElement>(null);
+  const close = useRef<HTMLButtonElement>(null);
 
   useLayoutEffect(() => {
     const dialog = sheet.current;
     if (!dialog || !open) return;
     dialog.showModal();
+    // Not the message field: the keyboard would come up over the lines.
+    close.current?.focus();
     const untrack = trackViewport(dialog);
     const release = holdPage(dialog);
     return () => {
@@ -46,9 +50,16 @@ export function ChatSheet({ room, open, onClose }: ChatSheetProps) {
 
   return (
     <dialog ref={sheet} className={SHEET} aria-label="Chat" onCancel={onCancel}>
-      <div className="mb-1 flex items-center justify-between">
-        <h3 className="m-0 text-base">Chat</h3>
-        <button type="button" className={CLOSE} aria-label="Close the chat" onClick={onClose}>
+      <div className="mb-1 flex items-center">
+        <h3 className="m-0 mr-auto text-base">Chat</h3>
+        <SystemLinesButton />
+        <button
+          ref={close}
+          type="button"
+          className={CLOSE}
+          aria-label="Close the chat"
+          onClick={onClose}
+        >
           <X size={20} />
         </button>
       </div>

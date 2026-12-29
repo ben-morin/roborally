@@ -10,6 +10,8 @@ import { Games } from '../../../collections/games.ts';
 import { modalAlert } from '../../helper/modalDialogs.ts';
 import { useRouteParam } from '../useRouteParam.ts';
 import { ChatLines } from './ChatLines.tsx';
+import { SystemLinesButton } from './SystemLinesButton.tsx';
+import { useSystemLines } from './useSystemLines.ts';
 import { useChatRoom } from './useChatRoom.ts';
 import type { ChatRoom } from './useChatRoom.ts';
 
@@ -51,8 +53,12 @@ export interface ChatBoxProps {
 
 /** The chat over a feed the caller holds: the board page's corner reads it while closed. */
 export function ChatBox({ room, fill = false }: ChatBoxProps) {
-  const { roomId, loading, lines: messages, draft, setDraft } = room;
+  const { roomId, loading, lines, draft, setDraft } = room;
   const routeGameId = useRouteParam('_id');
+  const [systemShown] = useSystemLines();
+  // The site's chat has no system lines, and no button for them.
+  const messages =
+    systemShown || !routeGameId ? lines : lines.filter((line) => line.author !== undefined);
   const game = useTracker(
     () => (routeGameId ? Games.findOne(routeGameId) : undefined),
     [routeGameId]
@@ -122,6 +128,11 @@ export function ChatBox({ room, fill = false }: ChatBoxProps) {
         {!fill && (
           <>
             <h3 className="mt-0 text-lg">Chat</h3>
+            {routeGameId && (
+              <div className="absolute -top-1 right-0">
+                <SystemLinesButton />
+              </div>
+            )}
             <hr className="star-well mt-3 mb-7" />
           </>
         )}

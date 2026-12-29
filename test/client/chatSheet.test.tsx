@@ -57,7 +57,7 @@ describe("a phone's chat", () => {
     await openIt();
 
     expect(sheet()).toBeVisible();
-    expect(screen.getByPlaceholderText('Enter a message')).not.toHaveFocus();
+    expect(closeIt()).toHaveFocus();
     expect(screen.queryByRole('button', { name: /own window/ })).toBeNull();
   });
 

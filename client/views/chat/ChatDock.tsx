@@ -16,6 +16,7 @@ import { useRouteParam } from '../useRouteParam.ts';
 import { ChatBox } from './ChatPanel.tsx';
 import { ChatSheet } from './ChatSheet.tsx';
 import { ChatToasts } from './ChatToasts.tsx';
+import { SystemLinesButton } from './SystemLinesButton.tsx';
 import { useChatOpen } from './useChatOpen.ts';
 import { useChatRoom } from './useChatRoom.ts';
 
@@ -64,8 +65,7 @@ export function ChatDock({ phone = false }: ChatDockProps) {
   const wasOpen = useRef(false);
 
   useLayoutEffect(() => {
-    // On a phone the field would bring the keyboard up over the lines; the close button, which
-    // the browser picks, does not.
+    // The phone's sheet sets its own.
     if (open && !phone) {
       // No field once the chat has closed for good, after the game's end.
       const field = panelRef.current?.querySelector<HTMLInputElement>('input[name="message"]');
@@ -144,6 +144,7 @@ export function ChatDock({ phone = false }: ChatDockProps) {
         >
           <div className="mb-2 flex items-center">
             <h3 className="m-0 mr-auto text-base">Chat</h3>
+            <SystemLinesButton />
             {canPopOut && gameId && (
               <button
                 type="button"
