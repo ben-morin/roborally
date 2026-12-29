@@ -5,6 +5,7 @@
 import { NavLink, Outlet } from 'react-router';
 import { useSubscribe, useTracker } from 'meteor/react-meteor-data';
 import { AccountsMenu } from '../accounts/AccountsMenu.tsx';
+import { useMediaQuery } from '../../helper/useMediaQuery.ts';
 import { useIsAdmin } from '../admin/useIsAdmin.ts';
 import { paths } from '../routes.ts';
 import { useRouteName } from '../useRouteParam.ts';
@@ -13,9 +14,11 @@ import { UserNamesReady } from '../users/UserName.tsx';
 import { UsersPill } from '../users/UsersPill.tsx';
 import { AppToast } from './AppToast.tsx';
 import { Modal } from './Modal.tsx';
+import { NavMenu } from './NavMenu.tsx';
+import type { PageLink } from './NavMenu.tsx';
 
 const NAV_LINK =
-  'inline-flex h-10 items-center rounded-control px-3 font-display text-sm font-bold tracking-[.08em] uppercase no-underline hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal max-md:px-1.5 max-md:text-xs max-md:tracking-[.04em]';
+  'inline-flex h-10 items-center rounded-control px-3 font-display text-sm font-bold tracking-[.08em] uppercase no-underline hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal';
 const NAV_IDLE = 'text-white/55';
 const NAV_CURRENT = 'text-teal';
 const BTN_LG =
@@ -30,38 +33,37 @@ function navClass({ isActive }: { isActive: boolean }) {
 
 function Navbar({ signedIn }: { signedIn: boolean }) {
   const admin = useIsAdmin();
+  const wide = useMediaQuery('(width >= 48rem)');
+  const links: PageLink[] = signedIn
+    ? [
+        { to: paths.gameList(), label: 'Games', end: true },
+        { to: paths.ranking(), label: 'Ranking' },
+        ...(admin ? [{ to: paths.admin(), label: 'Admin' }] : []),
+      ]
+    : [];
 
   return (
     <nav className="fixed inset-x-0 top-0 z-10 h-14 bg-navy-deep shadow-navbar max-md:h-11">
       <div className="mx-auto flex h-full max-w-[1440px] items-center justify-between px-4 max-md:px-3 lg:px-6">
-        <NavLink
-          to={paths.gameList()}
-          className="font-display text-xl font-bold tracking-[.02em] text-white uppercase no-underline hover:text-white max-md:mr-2 max-md:text-base"
-        >
-          RoboRally
-        </NavLink>
+        {/* Pulled left, so that the icon and not its 44px box lines up with the page. */}
+        <div className="flex flex-none items-center max-md:-ml-2.5 max-md:gap-0.5">
+          {!wide && links.length > 0 && <NavMenu links={links} />}
+          <NavLink
+            to={paths.gameList()}
+            className="font-display text-xl font-bold tracking-[.02em] text-white uppercase no-underline hover:text-white max-md:mr-2 max-md:text-base"
+          >
+            RoboRally
+          </NavLink>
+        </div>
         <ul className="m-0 flex min-w-0 list-none items-center gap-1 p-0 max-md:gap-0 font-display font-bold tracking-[.08em] uppercase">
-          {signedIn && (
-            <>
-              <li>
-                <NavLink to={paths.gameList()} className={navClass} end>
-                  Games
+          {wide &&
+            links.map(({ to, label, end }) => (
+              <li key={to}>
+                <NavLink to={to} end={end} className={navClass}>
+                  {label}
                 </NavLink>
               </li>
-              <li>
-                <NavLink to={paths.ranking()} className={navClass}>
-                  Ranking
-                </NavLink>
-              </li>
-              {admin && (
-                <li>
-                  <NavLink to={paths.admin()} className={navClass}>
-                    Admin
-                  </NavLink>
-                </li>
-              )}
-            </>
-          )}
+            ))}
           {/* `login-buttons` is contract: the browser journey keys on it. Relative, so the
               accounts panel hangs off this item's right edge. */}
           <li id="login-buttons" className="relative min-w-0">
