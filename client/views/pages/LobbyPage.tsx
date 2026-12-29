@@ -1,12 +1,16 @@
 // `/games/:_id`: the lobby — the chosen board on the left, where the board page will draw it
 // once the game starts, and the game and player options side by side under it; the actions,
-// the seats and the chat on the right, the chat last, where every page keeps it. Once the game starts, the page is the board's: a replacing redirect,
+// the seats and the chat on the right, the chat last, where every page keeps it; on a phone the
+// chat is behind the board page's button. Once the game starts, the page is the board's: a replacing redirect,
 // so the back button does not bounce the player forward again. The route used to do this
 // in its action; the `gamePageActions` autorun did it a second time, and that copy is gone.
-import { Navigate } from 'react-router';
 import { useSubscribe, useTracker } from 'meteor/react-meteor-data';
 import { Games } from '../../../collections/games.ts';
+import { trackFooter } from '../../helper/trackFooter.ts';
+import { useMediaQuery } from '../../helper/useMediaQuery.ts';
+import { ChatDock } from '../chat/ChatDock.tsx';
 import { ChatPanel } from '../chat/ChatPanel.tsx';
+import { RedirectUnderChat } from '../chat/RedirectUnderChat.tsx';
 import { GameActions } from '../game/GameActions.tsx';
 import { GameOptions } from '../game/GameOptions.tsx';
 import { PlayerList } from '../game/PlayerList.tsx';
@@ -25,14 +29,17 @@ export function LobbyPage() {
   useSubscribe(gameId ? 'joinRequests' : undefined, gameId);
   const started = useTracker(() => Boolean(gameId && Games.findOne(gameId)?.started), [gameId]);
 
+  // The stylesheet's own breakpoint, as on the board page.
+  const wide = useMediaQuery('(width >= 48rem)');
+
   // A game removed under the reader stays this page's: `GameActions` says so and goes home.
   if (feed === 'missing') return <NotFoundPage />;
-  if (started && gameId) return <Navigate to={paths.board(gameId)} replace />;
+  if (started && gameId) return <RedirectUnderChat to={paths.board(gameId)} />;
 
   return (
-    <div className="cols">
-      {/* On a phone the two columns are one: the board, the actions, the seats, then the options
-          and the chat, so Start game is not under every option. */}
+    <div ref={trackFooter} className="cols">
+      {/* On a phone the two columns are one: the board, the actions, the seats, then the
+          options, so Start game is not under every option. */}
       <div className="stack max-md:contents">
         <Panel>
           <SelectedBoard />
@@ -54,10 +61,13 @@ export function LobbyPage() {
         <Panel>
           <PlayerList />
         </Panel>
-        <Panel className="max-md:order-2">
-          <ChatPanel />
-        </Panel>
+        {wide && (
+          <Panel>
+            <ChatPanel />
+          </Panel>
+        )}
       </div>
+      {!wide && <ChatDock key={gameId} phone />}
     </div>
   );
 }

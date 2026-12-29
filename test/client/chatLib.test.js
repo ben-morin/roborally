@@ -1,6 +1,6 @@
-// The chat's grouping: which lines share one name and one age.
+// The chat's grouping: which lines share one name and one age; and which are unread.
 import { describe, expect, it } from 'vitest';
-import { GROUP_SPAN_MS, groupChat } from '../../client/lib/chat.ts';
+import { GROUP_SPAN_MS, groupChat, unreadLines } from '../../client/lib/chat.ts';
 
 const said = (id, userId, submitted) => ({ id, userId, author: userId, submitted });
 const system = (id, submitted) => ({ id, submitted });
@@ -57,5 +57,21 @@ describe('groupChat', () => {
 
   it('returns no groups for no lines', () => {
     expect(groupChat([])).toEqual([]);
+  });
+});
+
+describe('unreadLines', () => {
+  it("is the other players' lines not seen yet, in their order", () => {
+    const lines = [
+      { _id: 'old', userId: 'ann', author: 'ann', submitted: 0 },
+      { _id: 'mine', userId: 'me', author: 'me', submitted: 1 },
+      { _id: 'system', submitted: 2 },
+      { _id: 'a', userId: 'ann', author: 'ann', submitted: 3 },
+      { _id: 'b', userId: 'bob', author: 'bob', submitted: 4 },
+    ];
+
+    const unread = unreadLines(lines, new Set(['old']), 'me');
+
+    expect(unread.map((line) => line._id)).toEqual(['a', 'b']);
   });
 });

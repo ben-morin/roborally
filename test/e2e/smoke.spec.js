@@ -126,7 +126,12 @@ test('a new player signs up, creates a game and plays a register', async ({ page
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth
     );
     expect(wide).toBeLessThanOrEqual(0);
+    await page.getByRole('button', { name: 'Open the chat' }).click();
+    await expect(page.getByRole('dialog', { name: 'Chat' })).toBeVisible();
+    await page.goBack();
+    await expect(page.getByRole('dialog', { name: 'Chat' })).toBeHidden();
     await page.setViewportSize(desktop);
+    await expect(page.locator('.panel .messages')).toBeVisible();
   });
 
   await test.step('change the board, then change it back', async () => {
@@ -171,6 +176,8 @@ test('a new player signs up, creates a game and plays a register', async ({ page
     await expect(page.locator('.robot.r0')).toBeVisible();
     // Dealing is ~0.5 s of server-side sleeps before the program phase opens.
     await expect(page.locator('.right-panel h3', { hasText: 'Program cards' })).toBeVisible();
+    // From 768px wide the board page keeps the chat behind a button.
+    await page.getByRole('button', { name: 'Open the chat' }).click();
     // The options the game started with, in one chat line: timed rounds went back to Off.
     await expect(
       page.locator('.messages .system', {
@@ -178,6 +185,8 @@ test('a new player signs up, creates a game and plays a register', async ({ page
           'Game started — Timed rounds: Off, Max players: 8, Robots: Player profile, Join requests: Allowed',
       })
     ).toBeVisible();
+    await page.getByRole('button', { name: 'Close the chat' }).click();
+    await expect(page.locator('.messages')).toBeHidden();
 
     // The two stylesheet layers that only apply once a board is on screen.
     // game.css positions the board; `--tile-size` is then set on it by board.js from
@@ -227,6 +236,13 @@ test('a new player signs up, creates a game and plays a register', async ({ page
     );
     expect(wide).toBeLessThanOrEqual(0);
     await expect(page.getByRole('button', { name: /Fit board/ })).toBeHidden();
+    // A phone's chat fills the screen, and Back closes it without leaving the board.
+    await page.getByRole('button', { name: 'Open the chat' }).click();
+    await expect(page.getByRole('dialog', { name: 'Chat' })).toBeVisible();
+    await expect(page.locator('.messages .system').last()).toBeInViewport();
+    await page.goBack();
+    await expect(page.getByRole('dialog', { name: 'Chat' })).toBeHidden();
+    await expect(page).toHaveURL(new RegExp(`/board/${gameId}$`));
     await page.setViewportSize(desktop);
     await expect(page.getByRole('button', { name: /Fit board/ })).toBeVisible();
   });

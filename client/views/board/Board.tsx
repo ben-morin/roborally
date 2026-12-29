@@ -470,9 +470,18 @@ export function Board() {
 
     // jsdom has none.
     if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
+    // A frame later: resizing the right column inside the callback, while the open chat observes
+    // that column, is the browser's "ResizeObserver loop" error.
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    });
     observer.observe(space);
-    return () => observer.disconnect();
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
   }, [columns, rows, showBoard, fit]);
 
   // The robot glide. A robot whose tile changed since the last render stands on its new tile

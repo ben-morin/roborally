@@ -4,8 +4,9 @@
 // FlowRouter actions used to own. Mounted through the real route table in a memory router,
 // so a test drives a URL and reads the page that comes out.
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { routes } from '../../client/views/router.tsx';
 import { Games } from '../../collections/games.ts';
@@ -25,7 +26,10 @@ beforeEach(async () => {
   Element.prototype.scrollTo = () => {};
   await loginAs('me');
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 function open(path: string) {
   const router = createMemoryRouter(routes, { initialEntries: [path] });
@@ -96,6 +100,57 @@ describe('the pages', () => {
       expect(order.indexOf('Chat')).toBeGreaterThan(order.indexOf('Players'));
       // Board, the two options; actions, players, chat.
       expect(panels()).toHaveLength(6);
+    });
+
+    describe('on a phone', () => {
+      beforeEach(() => {
+        vi.stubGlobal('matchMedia', () => ({
+          matches: false,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        }));
+        // jsdom has neither.
+        HTMLDialogElement.prototype.showModal = function () {
+          this.open = true;
+        };
+        HTMLDialogElement.prototype.close = function () {
+          this.open = false;
+        };
+      });
+
+      it('has the chat behind the button, and none among the panels', async () => {
+        const game = (await insertGame({ started: false }))!;
+        open(`/games/${game._id}`);
+
+        expect(screen.queryByRole('heading', { name: 'Chat' })).toBeNull();
+        expect(panels()).toHaveLength(5);
+        await userEvent.click(screen.getByRole('button', { name: 'Open the chat' }));
+        expect(screen.getByRole('dialog', { name: 'Chat' })).toBeVisible();
+      });
+
+      it('goes to the board from an open chat, and leaves no lobby behind', async () => {
+        const game = (await insertGame({ started: false }))!;
+        const router = createMemoryRouter(routes, {
+          initialEntries: ['/ranking', `/games/${game._id}`],
+        });
+        render(<RouterProvider router={router} />);
+        await userEvent.click(screen.getByRole('button', { name: 'Open the chat' }));
+
+        await Games.updateAsync(game._id, { $set: { started: true } });
+        await refresh(router);
+
+        await waitFor(() => expect(router.state.location.pathname).toBe(`/board/${game._id}`));
+        expect(screen.queryByRole('dialog', { name: 'Chat' })).toBeNull();
+        await act(() => router.navigate(-1));
+        expect(router.state.location.pathname).toBe('/ranking');
+      });
+
+      it.each(['/', '/ranking'])("keeps the site's chat in the page on %s", (path) => {
+        open(path);
+
+        expect(screen.getByRole('heading', { name: 'Chat' }).closest('.panel')).toBeVisible();
+        expect(screen.queryByRole('button', { name: 'Open the chat' })).toBeNull();
+      });
     });
 
     // The browser journey clicks these by name, and Playwright matches a name as a substring
@@ -178,7 +233,7 @@ describe('the pages', () => {
     });
   });
 
-  it('/board/:id is the board on the left, the card panel on the right and the chat scrolling under it', async () => {
+  it('/board/:id is the board on the left, the card panel on the right and the chat behind a button', async () => {
     const game = (await insertGame({ started: true }))!;
     await insertPlayer(game._id, { userId: 'me', name: 'me', robotId: '0', start: { x: 1, y: 2 } });
 
@@ -189,11 +244,34 @@ describe('the pages', () => {
       document.getElementById('board')
     );
     expect(rightPanel()).toContainElement(screen.getByRole('heading', { name: 'Program cards' }));
-    expect(rightPanel()).toContainElement(screen.getByRole('heading', { name: 'Chat' }));
     const scroll = document.querySelector('.right-scroll');
-    expect(scroll).toContainElement(screen.getByRole('heading', { name: 'Chat' }));
     expect(scroll).not.toContainElement(screen.getByRole('heading', { name: 'Program cards' }));
-    expect(panels()).toHaveLength(3);
+    // The way out is the last thing in the scroll.
+    expect(scroll?.lastElementChild).toContainElement(
+      screen.getByRole('button', { name: 'Leave game' })
+    );
+    expect(screen.queryByRole('heading', { name: 'Chat' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Open the chat' }));
+    expect(rightPanel()).not.toContainElement(screen.getByRole('heading', { name: 'Chat' }));
+    expect(panels()).toHaveLength(2);
+  });
+
+  it('/board/:id has the chat behind the button on a phone too, and none in the column', async () => {
+    vi.stubGlobal('matchMedia', () => ({
+      matches: false,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    const game = (await insertGame({ started: true }))!;
+
+    open(`/board/${game._id}`);
+
+    const scroll = document.querySelector('.right-scroll');
+    expect(screen.queryByRole('heading', { name: 'Chat' })).toBeNull();
+    expect(scroll?.lastElementChild).toContainElement(
+      screen.getByRole('button', { name: 'Close game' })
+    );
+    expect(screen.getByRole('button', { name: 'Open the chat' })).toBeVisible();
   });
 
   it("/board/:id puts the owner's join requests in a panel of their own above the card panel", async () => {
@@ -214,7 +292,7 @@ describe('the pages', () => {
     const [strip, cards] = rightPanel().querySelectorAll(':scope > .panel');
     expect(strip).toHaveTextContent('Join requests · 1');
     expect(cards).toContainElement(screen.getByRole('heading', { name: 'Program cards' }));
-    expect(panels()).toHaveLength(4);
+    expect(panels()).toHaveLength(3);
   });
 
   describe("/board/:id and an onlooker's box", () => {
@@ -239,8 +317,8 @@ describe('the pages', () => {
 
       const cards = screen.getByRole('heading', { name: 'Players thinking' }).closest('.panel');
       expect(cards).toContainElement(screen.getByRole('button', { name: 'Ask to join' }));
-      // The board, the card panel, the other robots, the chat.
-      expect(panels()).toHaveLength(4);
+      // The board, the card panel, the other robots.
+      expect(panels()).toHaveLength(3);
     });
 
     // Until the players arrive, a seated player has no row either.

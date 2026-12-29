@@ -1,4 +1,5 @@
-// The chat's grouping: back-to-back lines from one player share one name and one age.
+// The chat's grouping: back-to-back lines from one player share one name and one age. And
+// which lines are news to the reader.
 // No React, no Meteor, no DOM — ChatPanel is wiring over this.
 
 /** What grouping reads from a chat line; a system line has no author. */
@@ -34,4 +35,15 @@ export function groupChat<T extends ChatLine>(lines: readonly T[]): T[][] {
     }
   }
   return groups;
+}
+
+/** The players' lines the reader has not seen: no system lines, and none of the reader's own. */
+export function unreadLines<T extends ChatLine & { _id: string }>(
+  lines: readonly T[],
+  seen: ReadonlySet<string>,
+  viewerId: string | null
+): T[] {
+  return lines.filter(
+    (line) => line.author !== undefined && line.userId !== viewerId && !seen.has(line._id)
+  );
 }

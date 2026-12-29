@@ -183,6 +183,13 @@ describe('the page', () => {
   });
 });
 
+/** The browser's news of a new size, and the frame the board answers it in. */
+const resize = () =>
+  act(async () => {
+    resized.forEach((callback) => callback());
+    await new Promise(requestAnimationFrame);
+  });
+
 describe('tile geometry', () => {
   it('divides the measured width across the columns and pins the board to it', async () => {
     const { game } = await openBoard();
@@ -205,13 +212,13 @@ describe('tile geometry', () => {
     expect(robot().style.top).toBe(`${4 * TILE}px`);
   });
 
-  it('re-measures at once when its room changes', async () => {
+  it('re-measures in the next frame when its room changes', async () => {
     const { game } = await openBoard();
     renderAt(<Board />);
     expect(board().style.getPropertyValue('--tile-size')).toBe('50px');
 
     boardWidth = game.board().width * 40;
-    act(() => resized.forEach((callback) => callback()));
+    await resize();
 
     expect(board().style.getPropertyValue('--tile-size')).toBe('40px');
     expect(robot().style.left).toBe('0px');
@@ -264,7 +271,7 @@ describe('tile geometry', () => {
 
     // A tall window: the board stops at the width, and the column takes the rest of the room.
     spaceHeight = 2000;
-    act(() => resized.forEach((callback) => callback()));
+    await resize();
     expect(column()).toBe('2000px');
   });
 });

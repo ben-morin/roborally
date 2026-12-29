@@ -117,17 +117,23 @@ function Landing() {
   );
 }
 
+// One line that slides sideways on a phone, where a few names would stack up. It fades out at the
+// right, to say there may be more; the padding there lets the last name slide clear of the fade.
+const ONLINE_USERS =
+  'flex min-w-0 flex-wrap items-center gap-1.5 max-md:flex-nowrap max-md:[scrollbar-width:none] max-md:overflow-x-auto max-md:overscroll-x-contain max-md:[mask-image:linear-gradient(to_right,#000_calc(100%-24px),transparent)] max-md:pr-6';
+
 function Footer() {
   return (
-    <footer className="mt-auto bg-navy-deep px-4 lg:px-6">
+    // Positioned, so that it paints over the board page's column where the two meet.
+    <footer className="relative mt-auto bg-navy-deep px-4 lg:px-6">
       <div className="mx-auto flex min-h-10 max-w-[1392px] items-center justify-between gap-4 py-1">
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className={ONLINE_USERS}>
           <UsersPill />
         </div>
-        <span className="tutorial inline-flex items-center gap-2 text-sm font-semibold">
+        <span className="tutorial inline-flex shrink-0 items-center gap-2 text-sm font-semibold">
           <Play className="text-teal" />
           <a href="https://youtu.be/0l8Y-L5IZLE" target="_blank" rel="noreferrer">
-            tutorial video
+            tutorial <span className="max-md:hidden">video</span>
           </a>
         </span>
       </div>

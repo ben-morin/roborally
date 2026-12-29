@@ -9,7 +9,7 @@ import { getUsername } from '../../../both/permissions.ts';
 // status pills on the card panel. Each state carries the whole of its own colour; the fill
 // alone tells online from idle, with no dot (maintainer's call, 2026-11-07).
 const PILL =
-  'users-pill inline-flex h-[22px] items-center rounded-full px-2.5 text-xs font-semibold whitespace-nowrap';
+  'users-pill inline-flex h-[22px] shrink-0 items-center rounded-full px-2.5 text-xs font-semibold whitespace-nowrap';
 const ONLINE = 'bg-teal text-navy';
 const IDLE = 'border border-line bg-raised text-muted';
 

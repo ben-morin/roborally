@@ -1,5 +1,5 @@
 // The route table: one layout, five game pages, the admin screens and the page for an
-// address that is none of them. Replaces the
+// address that is none of them; and the chat's own window, which has no layout. Replaces the
 // FlowRouter table that was client/main.js. `routes` is exported on its own so a test can
 // mount it in a memory router; the browser router is built once, for the entry point.
 import { createBrowserRouter, Navigate } from 'react-router';
@@ -10,6 +10,7 @@ import { AdminPage } from './pages/AdminPage.tsx';
 import { AdminUsersPage } from './pages/AdminUsersPage.tsx';
 import { BoardPage } from './pages/BoardPage.tsx';
 import { BoardSelectPage } from './pages/BoardSelectPage.tsx';
+import { ChatWindowPage } from './pages/ChatWindowPage.tsx';
 import { GameListPage } from './pages/GameListPage.tsx';
 import { LobbyPage } from './pages/LobbyPage.tsx';
 import { NotFoundPage } from './pages/NotFoundPage.tsx';
@@ -17,6 +18,8 @@ import { RankingPage } from './pages/RankingPage.tsx';
 import { paths, ROUTE_PATTERNS } from './routes.ts';
 
 export const routes: RouteObject[] = [
+  // Its own small window, with no navbar or footer, so outside the layout.
+  { path: ROUTE_PATTERNS['chatwindow.page'], Component: ChatWindowPage },
   {
     path: ROUTE_PATTERNS['gamelist.page'],
     Component: AppLayout,
