@@ -154,6 +154,21 @@ describe.each([
     await act(() => router.navigate(-1));
     expect(at(router)).toBe('/ranking');
   });
+
+  it('closes on the X in the right column, with focus back on its row', async () => {
+    setPhone(false);
+    const router = await open(path, list);
+    expect(screen.queryByRole('button', { name: `Close the ${kind}` })).toBeNull();
+    await userEvent.click(row(attribute));
+
+    await userEvent.click(screen.getByRole('button', { name: `Close the ${kind}` }));
+
+    expect(await screen.findByText(`Pick a ${kind}`)).toBeVisible();
+    expect(at(router)).toBe(path);
+    expect(row(attribute)).toHaveFocus();
+    await act(() => router.navigate(-1));
+    expect(at(router)).toBe('/ranking');
+  });
 });
 
 it("opens a phone's Add user form in the sheet, and Cancel closes it", async () => {

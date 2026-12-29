@@ -113,7 +113,8 @@ export function UserDetail({
 
   return (
     <div className="text-left">
-      <h2 className="mt-0 mb-0 text-center">
+      {/* The padding keeps a long name clear of the panel's X; a phone's is in the sheet's own row. */}
+      <h2 className="mt-0 mb-0 text-center md:px-8">
         <span className="block truncate text-lg">{name}</span>
         <span className={KIND}>{isSelf ? 'User — you' : 'User'}</span>
       </h2>
