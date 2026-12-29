@@ -460,10 +460,10 @@ export function Board() {
       el.style.width = `${size * columns}px`;
       el.style.height = `${size * (rows + 1)}px`;
       // The right column's height follows the board's; the stylesheet adds the panel round it.
-      el.closest<HTMLElement>('.board-page')?.style.setProperty(
-        '--column-height',
-        `${columnHeightFor(size, room)}px`
-      );
+      const page = el.closest<HTMLElement>('.board-page');
+      page?.style.setProperty('--column-height', `${columnHeightFor(size, room)}px`);
+      // What whole-pixel tiles leave at each side; a phone's panel adds it over and under too.
+      page?.style.setProperty('--board-slack', `${(room.width - size * columns) / 2}px`);
       setTileSize(size);
     };
     measure();

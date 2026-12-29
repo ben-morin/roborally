@@ -8,7 +8,7 @@ import { paths } from '../routes.ts';
 // A navy strip, so the header reads like every other surface rather than floating on the
 // teal page. The links are the board-select tabs' look, as links: each is a page.
 const STRIP =
-  'mb-6 flex items-center gap-5 rounded-panel bg-navy px-6 py-3 shadow-panel [&_h2]:text-white';
+  'mb-(--page-gap) flex items-center gap-5 rounded-panel bg-navy p-3 shadow-panel [&_h2]:text-white';
 const TRACK = 'inline-flex gap-1 rounded-full bg-raised p-1';
 const LINK =
   'inline-flex h-9 items-center rounded-full px-[18px] text-sm font-semibold no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal';

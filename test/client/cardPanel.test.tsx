@@ -25,6 +25,7 @@ import {
   JoinRequests,
   joinRequestId,
 } from '../../collections/joinRequests.ts';
+import { Players } from '../../collections/players.ts';
 import { insertCards, insertGame, insertPlayer } from '../helpers/fixtures.js';
 import { loginAs, resetFakeCollections } from '../setup.js';
 import { renderAt, resetRouter, setRoute } from '../helpers/router.tsx';
@@ -899,17 +900,31 @@ describe('the other players', () => {
     expect(robots).toContainElement(rows[0] as HTMLElement);
   });
 
-  it('draws no panel for the other robots when there are none', async () => {
+  it('keeps the way out in the panel of the other robots, with a rule only under robots', async () => {
     await seat();
 
     renderAt(
       <CardPanel>
-        <p>the chat</p>
+        <p>the way out</p>
       </CardPanel>
     );
 
-    expect(document.querySelectorAll('.panel')).toHaveLength(1);
-    expect(screen.getByText('the chat').parentElement).toHaveClass('right-scroll');
+    const exitPanel = () => screen.getByText('the way out').closest('.right-scroll > .panel');
+    expect(exitPanel()).not.toBeNull();
+    expect(exitPanel()?.querySelector('hr')).toBeNull();
+
+    cleanup();
+    const { gameId } = (await Players.findOneAsync({ userId: 'me' }))!; // Seated above.
+    await insertPlayer(gameId, { userId: 'them', name: 'them', robotId: '1' });
+    renderAt(
+      <CardPanel>
+        <p>the way out</p>
+      </CardPanel>
+    );
+    expect(exitPanel()).toContainElement(document.querySelector<HTMLElement>('.other-robot'));
+    expect(exitPanel()?.querySelector('hr.star-well')?.nextElementSibling).toBe(
+      screen.getByText('the way out')
+    );
   });
 
   it('lists every player for a spectator, who has no row of their own', async () => {

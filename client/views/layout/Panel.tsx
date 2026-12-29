@@ -5,24 +5,14 @@ import type { AriaAttributes, ReactNode } from 'react';
 
 export interface PanelProps {
   children: ReactNode;
-  // The board panel: 12px padding instead of 24, so the board keeps its width.
-  tight?: boolean;
   className?: string;
   // For a panel that comes and goes while the reader is busy elsewhere.
   'aria-live'?: AriaAttributes['aria-live'];
 }
 
-export function Panel({
-  children,
-  tight = false,
-  className = '',
-  'aria-live': ariaLive,
-}: PanelProps) {
+export function Panel({ children, className = '', 'aria-live': ariaLive }: PanelProps) {
   return (
-    <section
-      className={`panel${tight ? ' panel-tight' : ''} ${className}`.trim()}
-      aria-live={ariaLive}
-    >
+    <section className={`panel ${className}`.trim()} aria-live={ariaLive}>
       {children}
     </section>
   );

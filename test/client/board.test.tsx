@@ -274,6 +274,18 @@ describe('tile geometry', () => {
     await resize();
     expect(column()).toBe('2000px');
   });
+
+  it('tells the page what whole tiles leave at each side', async () => {
+    await openBoard();
+    boardWidth = 607;
+    renderAt(
+      <div className="board-page">
+        <Board />
+      </div>
+    );
+    const page = document.querySelector<HTMLElement>('.board-page');
+    expect(page?.style.getPropertyValue('--board-slack')).toBe('3.5px');
+  });
 });
 
 describe('robots', () => {

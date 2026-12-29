@@ -45,7 +45,7 @@ export function LobbyPage() {
           <SelectedBoard />
         </Panel>
         {/* Two columns with the page's gap: on the 1248px page, 380px each. */}
-        <div className="grid grid-cols-2 gap-6 max-md:order-1 max-md:grid-cols-1">
+        <div className="grid grid-cols-2 gap-(--page-gap) max-md:order-1 max-md:grid-cols-1">
           <Panel>
             <GameOptions />
           </Panel>

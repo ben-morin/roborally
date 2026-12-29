@@ -12,11 +12,8 @@ import { modalAlert, modalConfirm } from '../../helper/modalDialogs.ts';
 import { paths } from '../routes.ts';
 import { useRouteParam } from '../useRouteParam.ts';
 
-// Navy of its own: on the board page it stands on the teal ground, in no panel. A phone's
-// panels run edge to edge, so there the row carries the navy across.
-const ROW = 'shrink-0 pb-1 text-center max-md:bg-navy max-md:py-3';
 const GHOST =
-  'inline-flex h-10 max-md:h-11 cursor-pointer items-center justify-center rounded-control border border-white/22 bg-navy px-4 text-sm font-semibold text-white hover:border-white/40 hover:bg-[color-mix(in_srgb,var(--color-navy)_90%,white)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white disabled:cursor-not-allowed disabled:text-white/45 disabled:hover:border-white/22 disabled:hover:bg-navy';
+  'inline-flex h-10 max-md:h-11 cursor-pointer items-center justify-center rounded-control border border-white/22 bg-transparent px-4 text-sm font-semibold text-white hover:border-white/40 hover:bg-raised focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-teal disabled:cursor-not-allowed disabled:text-white/45 disabled:hover:border-white/22 disabled:hover:bg-transparent';
 
 export function ExitGame() {
   const gameId = useRouteParam('_id');
@@ -56,7 +53,7 @@ export function ExitGame() {
   }
 
   return (
-    <div className={ROW}>
+    <div className="text-center">
       <button
         type="button"
         className={GHOST}

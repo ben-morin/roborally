@@ -240,7 +240,7 @@ describe('the pages', () => {
     open(`/board/${game._id}`);
 
     expect(document.getElementById('board')).not.toBeNull();
-    expect(document.querySelector('.panel-tight')).toContainElement(
+    expect(document.querySelector('.board-page > .panel')).toContainElement(
       document.getElementById('board')
     );
     expect(rightPanel()).toContainElement(screen.getByRole('heading', { name: 'Program cards' }));
@@ -253,7 +253,7 @@ describe('the pages', () => {
     expect(screen.queryByRole('heading', { name: 'Chat' })).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: 'Open the chat' }));
     expect(rightPanel()).not.toContainElement(screen.getByRole('heading', { name: 'Chat' }));
-    expect(panels()).toHaveLength(2);
+    expect(panels()).toHaveLength(3);
   });
 
   it('/board/:id has the chat behind the button on a phone too, and none in the column', async () => {
@@ -292,7 +292,7 @@ describe('the pages', () => {
     const [strip, cards] = rightPanel().querySelectorAll(':scope > .panel');
     expect(strip).toHaveTextContent('Join requests · 1');
     expect(cards).toContainElement(screen.getByRole('heading', { name: 'Program cards' }));
-    expect(panels()).toHaveLength(3);
+    expect(panels()).toHaveLength(4);
   });
 
   describe("/board/:id and an onlooker's box", () => {

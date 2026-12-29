@@ -228,9 +228,9 @@ test('a new player signs up, creates a game and plays a register', async ({ page
   await test.step('the board page fits a phone', async () => {
     const desktop = page.viewportSize();
     await page.setViewportSize({ width: 390, height: 844 });
-    // The tile is the window's width in twelfths, so this also waits for the new layout: 31px, or
-    // 30px where the browser draws a scrollbar beside the page, as it does on Linux.
-    await expect(page.locator('#board')).toHaveCSS('--tile-size', /^3[01]px$/);
+    // The tile is the window's width in twelfths, so this also waits for the new layout: 29px, or
+    // 28px where the browser draws a scrollbar beside the page, as it does on Linux.
+    await expect(page.locator('#board')).toHaveCSS('--tile-size', /^2[89]px$/);
     const wide = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth
     );

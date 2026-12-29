@@ -172,7 +172,7 @@ export interface CardPanelProps {
   // The seats and the join requests have arrived. Until then a seated player has no row
   // yet either, and must not be offered a seat.
   seatsLoaded?: boolean;
-  // What scrolls under the other robots: the chat.
+  // What scrolls under the other robots, in their panel: the way out.
   children?: ReactNode;
 }
 
@@ -466,7 +466,8 @@ export function CardPanel({ seatsLoaded = true, children }: CardPanelProps) {
         </div>
       </Panel>
       <div className="right-scroll">
-        {others.length > 0 && (
+        {/* One panel for all that scrolls, so that the scrollbar is never on the page's teal. */}
+        {(others.length > 0 || children) && (
           <Panel className="[--card:var(--robot-card)] flex flex-col gap-2">
             {others.map((other) => {
               const dismiss = dismissState({
@@ -481,7 +482,7 @@ export function CardPanel({ seatsLoaded = true, children }: CardPanelProps) {
                 // `relative` holds the owner's X in the box's corner.
                 <div
                   key={other._id}
-                  className="other-robot relative rounded-control bg-raised px-2.5 pt-2 pb-2.5"
+                  className="other-robot relative rounded-control border border-white/8 px-2.5 pt-2 pb-2.5"
                 >
                   <PlayerStatus
                     player={other}
@@ -504,9 +505,10 @@ export function CardPanel({ seatsLoaded = true, children }: CardPanelProps) {
                 </div>
               );
             })}
+            {others.length > 0 && children && <hr className="star-well mt-2 mb-3 w-full" />}
+            {children}
           </Panel>
         )}
-        {children}
       </div>
     </>
   );

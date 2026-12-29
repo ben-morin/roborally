@@ -36,7 +36,7 @@ export function BoardPage() {
 
   return (
     <div ref={trackFooter} className="board-page">
-      <Panel tight>
+      <Panel>
         <Board />
       </Panel>
       {/* `right-panel` is contract: the browser journey reads the phase heading under it. */}

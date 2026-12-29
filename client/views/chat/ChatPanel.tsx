@@ -137,11 +137,17 @@ export function ChatBox({ room, fill = false }: ChatBoxProps) {
           </>
         )}
         <div
-          ref={scroller}
-          className={`messages rounded-control bg-raised text-sm leading-[1.45]${fill ? ' h-auto min-h-0 flex-1 overscroll-contain' : ''}`}
+          className={`messages-well rounded-control bg-raised${fill ? ' flex min-h-0 flex-1 flex-col' : ''}`}
         >
-          {/* The lines arrive in batches, so the room stays empty until they are all in. */}
-          <ChatLines lines={loading ? [] : messages} viewerId={userId} />
+          <div
+            ref={scroller}
+            className={`messages text-sm leading-[1.45]${fill ? ' h-auto min-h-0 flex-1 overscroll-contain' : ''}`}
+          >
+            <div className="messages-lines">
+              {/* The lines arrive in batches, so the room stays empty until they are all in. */}
+              <ChatLines lines={loading ? [] : messages} viewerId={userId} />
+            </div>
+          </div>
         </div>
       </div>
       {chatClosed ? (
