@@ -296,6 +296,7 @@ describe('playCard: falling off the board / into a void', () => {
 
     const chat = await Chat.find({ gameId: game._id }).fetchAsync();
     expect(chat.some((m) => m.message.includes('died!'))).toBe(true);
+    expect(chat.some((m) => m.message.includes('ran out of lives'))).toBe(false);
 
     const cardsDoc = await Cards.findOneAsync({ playerId: player._id });
     expect(cardsDoc.handCards).toEqual([]);
@@ -376,6 +377,12 @@ describe('playCard: falling off the board / into a void', () => {
     const gameDoc = await Games.findOneAsync(game._id);
     // out-of-lives players are never queued to respawn
     expect(gameDoc.waitingForRespawn).not.toContain(player._id);
+
+    const messages = (await Chat.find({ gameId: game._id }).fetchAsync()).map((c) => c.message);
+    expect(messages).toEqual([
+      `${player.name} died! (lives: 0, damage: 2)`,
+      `Player ${player.name} ran out of lives`,
+    ]);
   });
 });
 

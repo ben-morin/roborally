@@ -792,9 +792,6 @@ async function checkIfWeHaveAWinner(game: Game) {
     if (player.lives > 0) {
       livingPlayers++;
       lastManStanding = player;
-    } else {
-      messages.push(`Player ${player.name} ran out of lives`);
-      console.log(`Player ran out of lives: ${player.name}`);
     }
 
     if (player.visited_checkpoints === board.checkpoints.length) {

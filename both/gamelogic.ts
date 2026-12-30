@@ -502,6 +502,11 @@ async function checkRespawnsAndUpdateDb(player: Player, cleanups?: Cleanup[]) {
       await Games.updateAsync(player.gameId, { $push: { waitingForRespawn: player._id } });
     }
     await player.chatAsync(`died! (lives: ${player.lives}, damage: ${player.damage})`);
+    if (player.lives <= 0) {
+      // Said here, at the death, because the winner check runs after every register.
+      const game = await player.gameAsync();
+      await game.chatAsync(`Player ${player.name} ran out of lives`);
+    }
     // A destroyed robot loses its option cards to the discard pile (announced per
     // card), from where they can return to play once the option draw pile runs dry.
     // The emptied map is persisted by removePlayerWithDelay below, which also

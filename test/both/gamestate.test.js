@@ -724,6 +724,26 @@ describe('checkIfWeHaveAWinner (via CHECKPOINTS)', () => {
     expect((await Games.findOneAsync(game._id)).gamePhase).not.toBe(GameState.PHASE.ENDED);
   });
 
+  // This check runs after every register, so a line here would repeat five times a turn.
+  it('says nothing about a player who ran out of lives earlier', async () => {
+    stubBoard();
+    const game = await insertGame({
+      playPhase: GameState.PLAY_PHASE.CHECKPOINTS,
+      playPhaseCount: 1,
+    });
+    await insertPlayer(game._id, { lives: 3 });
+    await insertPlayer(game._id, { lives: 3 });
+    await insertPlayer(game._id, { lives: 0, needsRespawn: true });
+    guardRecursion('nextPlayPhaseAsync');
+
+    const p = GameState.nextPlayPhaseAsync(game._id);
+    await vi.runAllTimersAsync();
+    await p;
+
+    expect((await Games.findOneAsync(game._id)).playPhaseCount).toBe(2);
+    expect(await Chat.find({ gameId: game._id }).fetchAsync()).toEqual([]);
+  });
+
   it('declares "Nobody" the winner when every player has run out of lives', async () => {
     stubBoard();
     const game = await insertGame({
