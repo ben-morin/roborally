@@ -32,6 +32,9 @@ Improvements over the Meteor 2 version:
 - in-game chat with pop-ups and a window of its own
 - unique usernames, editable profiles and an optional sign-up allowlist
 
+The story from Meteor 1 to Meteor 3, and the people who built it, is in
+[HISTORY.md](https://github.com/ben-morin/roborally/blob/main/HISTORY.md).
+
 ## running
 
 With `docker compose`
