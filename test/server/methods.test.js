@@ -30,7 +30,7 @@ import {
   JoinRequests,
   joinRequestId,
 } from '../../collections/joinRequests.ts';
-import { Players } from '../../collections/players.ts';
+import { newCardsDoc, newPlayerDoc, Players } from '../../collections/players.ts';
 import { Stats } from '../../collections/stats.ts';
 
 const call = (name, ...args) => Meteor.callAsync(name, ...args);
@@ -1764,6 +1764,113 @@ describe('startGame', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // `started` is written 250 ms after the robots are placed, and a join is let in until then. The
+  // owner started without that player, so the join becomes a request.
+  describe('with a join that lands after the owner clicked', () => {
+    async function startWithLateJoin(options, late) {
+      vi.useFakeTimers();
+      try {
+        const owner = await loginAs();
+        const game = await insertGame({
+          userId: owner._id,
+          gamePhase: GameState.PHASE.IDLE,
+          started: false,
+          ranked: undefined,
+          ...options,
+        });
+        await call('joinGame', { gameId: game._id });
+
+        const start = call('startGame', { gameId: game._id });
+        await vi.advanceTimersByTimeAsync(100);
+        expect((await Games.findOneAsync(game._id)).started).toBe(false);
+        await late(game._id);
+        await vi.runAllTimersAsync();
+        await start;
+        return game._id;
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+    const joinAs = (name) => async (gameId) => {
+      await loginAs(name);
+      await call('joinGame', { gameId });
+    };
+    const requestsOf = (gameId) => JoinRequests.find({ gameId }).fetchAsync();
+
+    it('asks the owner instead of seating the player', async () => {
+      const gameId = await startWithLateJoin({}, joinAs('gus'));
+
+      const players = await Players.find({ gameId }).fetchAsync();
+      expect(players.map((player) => player.robotId)).toEqual(['0']);
+      expect(await Cards.find({ gameId }).countAsync()).toBe(1);
+      expect(await requestsOf(gameId)).toMatchObject([
+        { name: 'gus', status: JOIN_REQUEST_STATUS.PENDING, answeredAt: null },
+      ]);
+      expect(await messages(gameId)).toContain('gus asked to join');
+      // One robot started: nobody to lose to until the owner lets the other in.
+      const game = await Games.findOneAsync(gameId);
+      expect(game).toMatchObject({ gamePhase: GameState.PHASE.PROGRAM, ranked: false });
+    });
+
+    it.each([
+      ['join requests are off', { joinRequestsClosed: true }],
+      ['no seat is free', { max_player: 1 }],
+    ])('turns the player away when %s', async (_, options) => {
+      const gameId = await startWithLateJoin(options, async (id) => {
+        // Past the lobby's own seat count, as two joins at the same instant can be.
+        const late = await Players.insertAsync(newPlayerDoc(id, 'gus', 'gus', 'default'));
+        await Cards.insertAsync(newCardsDoc(id, late, 'gus'));
+      });
+
+      expect(await Players.find({ gameId }).countAsync()).toBe(1);
+      expect(await Cards.find({ gameId }).countAsync()).toBe(1);
+      expect(await requestsOf(gameId)).toEqual([]);
+      expect(await messages(gameId)).toContain('gus was too late to join');
+    });
+
+    // The few milliseconds after the deal read the players: the join read a lobby, and its row
+    // lands in a running game.
+    describe('and after the first deal', () => {
+      async function joinAcrossStart(options) {
+        const owner = await loginAs();
+        const game = await insertGame({
+          userId: owner._id,
+          started: false,
+          ...options,
+        });
+        await insertPlayer(game._id, { userId: owner._id, name: 'owner', robotId: '0' });
+        await loginAs('gus');
+        const insert = Players.insertAsync.bind(Players);
+        vi.spyOn(Players, 'insertAsync').mockImplementationOnce(async (doc) => {
+          await Games.updateAsync(game._id, { $set: { started: true } });
+          return insert(doc);
+        });
+        return { gameId: game._id, join: call('joinGame', { gameId: game._id }) };
+      }
+
+      it('asks the owner too', async () => {
+        const { gameId, join } = await joinAcrossStart({});
+        await join;
+
+        expect(await Players.find({ gameId }).countAsync()).toBe(1);
+        expect(await Cards.find({ gameId }).countAsync()).toBe(0);
+        expect(await requestsOf(gameId)).toMatchObject([
+          { name: 'gus', status: JOIN_REQUEST_STATUS.PENDING },
+        ]);
+        expect(await messages(gameId)).toEqual(['gus asked to join']);
+      });
+
+      it('tells the player when join requests are off', async () => {
+        const { gameId, join } = await joinAcrossStart({ joinRequestsClosed: true });
+
+        await expect(join).rejects.toMatchObject({ error: 403, reason: 'Game already started.' });
+        expect(await Players.find({ gameId }).countAsync()).toBe(1);
+        expect(await requestsOf(gameId)).toEqual([]);
+        expect(await messages(gameId)).toEqual(['gus was too late to join']);
+      });
+    });
   });
 });
 

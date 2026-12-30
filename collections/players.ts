@@ -370,6 +370,12 @@ export function newPlayerDoc(
   };
 }
 
+// A lobby seat `startGame` has not placed: no robot, and still off the board. In a started game
+// it is a join that landed too late, which becomes a request (`lateJoinToRequestAsync`).
+export function isUnplaced(player: Pick<PlayerDoc, 'robotId' | 'position'>) {
+  return player.robotId === undefined && player.position.x < 0;
+}
+
 // The cards row a new seat gets beside its player row, for the same two callers.
 export function newCardsDoc(
   gameId: string,

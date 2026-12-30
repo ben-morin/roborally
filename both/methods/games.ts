@@ -19,7 +19,13 @@ import {
   JoinRequests,
   joinRequestId,
 } from '../../collections/joinRequests.ts';
-import { newCardsDoc, newPlayerDoc, Players, type Player } from '../../collections/players.ts';
+import {
+  isUnplaced,
+  newCardsDoc,
+  newPlayerDoc,
+  Players,
+  type Player,
+} from '../../collections/players.ts';
 
 // The lobby and lifecycle surface: making a game, sitting down at one, leaving it,
 // cancelling it, choosing its board and its options, starting it, asking for a seat once it
@@ -65,6 +71,19 @@ export async function joinGameAsync(gameId: string, user: Meteor.User | null) {
     }
     playerId = await Players.insertAsync(newPlayerDoc(gameId, user!._id, author, game.boardName));
     await Cards.insertAsync(newCardsDoc(gameId, playerId, user!._id));
+    // The game can have started since the read above, with its first deal past this row.
+    const live = await Games.findOneAsync(gameId);
+    if (live?.started) {
+      const seat = await Players.findOneAsync(playerId);
+      // Gone: the deal made the request already.
+      if (!seat) return true;
+      if (isUnplaced(seat)) {
+        if ((await GameState.lateJoinToRequestAsync(live, seat)) === 'refused') {
+          throw new Meteor.Error(403, 'Game already started.');
+        }
+        return true;
+      }
+    }
   }
   await game.chatAsync(`${author} joined the game`, gameId);
   return true;

@@ -3,9 +3,16 @@ import { Games, type Game, type GameDoc, type SegmentSnapshot } from '../collect
 import {
   JOIN_REQUEST_STATUS,
   JoinRequests,
+  joinRequestId,
   type JoinRequestDoc,
 } from '../collections/joinRequests.ts';
-import { newCardsDoc, newPlayerDoc, Players, type Player } from '../collections/players.ts';
+import {
+  isUnplaced,
+  newCardsDoc,
+  newPlayerDoc,
+  Players,
+  type Player,
+} from '../collections/players.ts';
 import { Board } from './board.ts';
 import {
   CardLogic,
@@ -17,7 +24,7 @@ import { clockSeconds, respawnMsLeft } from './clock.ts';
 import { GameLogic } from './gamelogic.ts';
 import { getUsername } from './permissions.ts';
 import { ringOrder } from './respawnOrder.ts';
-import { freeRobotId, seatLimit } from './seats.ts';
+import { freeRobotId, openSeats, seatLimit } from './seats.ts';
 import { shuffle } from './shuffle.ts';
 import { Tile } from './tile.ts';
 
@@ -64,6 +71,7 @@ interface GameStateSurface {
   scheduleRespawnTimeout: typeof scheduleRespawnTimeout;
   autoRespawnIfTimedOutAsync: typeof autoRespawnIfTimedOutAsync;
   seatInProgramAsync: typeof seatInProgramAsync;
+  lateJoinToRequestAsync: typeof lateJoinToRequestAsync;
 }
 
 export const GameState = { PHASE, PLAY_PHASE, RESPAWN_PHASE } as GameStateSurface;
@@ -120,7 +128,7 @@ async function nextGamePhaseAsync(gameId: string) {
     case GameState.PHASE.IDLE: {
       // The claim that starts the game is also where the deck is fixed: the seats cannot
       // change again in a way that should move a dealt card to the other deck.
-      const count = await game.playerCntAsync();
+      const count = (await placedPlayersAsync(game)).length;
       const deckSize = CardLogic.deckSizeFor(count);
       // Written `false` too: only `false` keeps a game out of the rankings, since a game
       // with no field predates it. A game started alone has nobody to lose to.
@@ -166,9 +174,12 @@ async function nextGamePhaseAsync(gameId: string) {
 }
 
 async function playDealPhase(game: Game) {
+  for (const player of await game.playersAsync()) {
+    if (isUnplaced(player)) await lateJoinToRequestAsync(game, player);
+  }
   // Before the players are read, so a robot seated here is dealt in with the rest.
   await seatJoinersAsync(game);
-  const players = await game.playersAsync();
+  const players = await placedPlayersAsync(game);
   let playersToDeal: Player[] = [];
 
   // Phase 1: Update player states and return all cards to deck
@@ -234,7 +245,7 @@ async function playDealPhase(game: Game) {
   // The mark is "two players at the same time, at least once", and a robot seated above can be
   // the second. In this claim, not beside the seat: a replay of the deal restores the seats
   // but not the game document. Never turned off; a game with no field predates the mark.
-  const ranked = game.ranked === false && (await game.playerCntAsync()) >= 2;
+  const ranked = game.ranked === false && (await placedPlayersAsync(game)).length >= 2;
   // Entering PROGRAM opens a new programming round. The counter gives every
   // submission a turn identity: playCards rejects a round number that no longer
   // matches, which is what stops a stale or replayed submit from a previous turn
@@ -260,6 +271,43 @@ async function playDealPhase(game: Game) {
   if ((await startTimerIfLastOwingAsync(game)) === 0) {
     await game.nextGamePhaseAsync();
   }
+}
+
+async function placedPlayersAsync(game: Game) {
+  return (await game.playersAsync()).filter((player) => !isUnplaced(player));
+}
+
+// A lobby join can land after `startGame` read the players and before, or just after, the claim
+// that writes `started`. The owner started without that player, so the seat goes and the owner
+// is asked, as for any started game. The deal calls this for the rows it finds and `joinGame` for
+// its own, so one of the two sees every late row. Null when the other one took it.
+async function lateJoinToRequestAsync(game: Game, player: Player) {
+  const { _id: gameId } = game;
+  const { userId } = player;
+  await Cards.removeAsync({ playerId: player._id });
+  if ((await Players.removeAsync({ _id: player._id })) === 0) return null;
+  const requests = await JoinRequests.find({ gameId }).fetchAsync();
+  const open = openSeats(seatLimit(game, game.board()), await game.playersAsync(), requests);
+  if (game.joinRequestsClosed || open === 0) {
+    await game.chatAsync(`${player.name} was too late to join`);
+    return 'refused';
+  }
+  // Every field in `$set`, as in `keepOutAsync`: the validator refuses an insert that misses one.
+  await JoinRequests.upsertAsync(
+    { _id: joinRequestId(gameId, userId) },
+    {
+      $set: {
+        gameId,
+        userId,
+        name: player.name,
+        status: JOIN_REQUEST_STATUS.PENDING,
+        askedAt: Date.now(),
+        answeredAt: null,
+      },
+    }
+  );
+  await game.chatAsync(`${player.name} asked to join`);
+  return 'asked';
 }
 
 // A guest the owner let in takes a seat first thing in the deal: the one stretch of the turn
@@ -1176,4 +1224,5 @@ Object.assign(GameState, {
   scheduleRespawnTimeout,
   autoRespawnIfTimedOutAsync,
   seatInProgramAsync,
+  lateJoinToRequestAsync,
 });
