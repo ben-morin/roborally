@@ -170,7 +170,7 @@ test('a new player signs up, creates a game and plays a register', async ({ page
 
   await test.step('start the game', async () => {
     await page.locator('a.start').click();
-    // gamePageActions' autorun routes to the board as soon as the game is `started`.
+    // LobbyPage redirects to the board as soon as the game is `started`.
     await expect(page).toHaveURL(new RegExp(`/board/${gameId}$`));
     await expect(page.locator('#board')).toBeVisible();
     await expect(page.locator('.robot.r0')).toBeVisible();

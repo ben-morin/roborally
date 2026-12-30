@@ -1,6 +1,6 @@
 /* The game's own geometry — board, tiles, robots, lasers, the chat box, the announce card —
-   kept as CSS rather than utilities: aspect ratios, keyframes and `--tile-size` arithmetic
-   (D11). Colours come from the @theme tokens in tailwind.css. In `components` so that
+   kept as CSS rather than utilities: aspect ratios, keyframes and `--tile-size` arithmetic.
+   Colours come from the @theme tokens in tailwind.css. In `components` so that
    Preflight (`base`) cannot beat these rules; tailwind.css must be imported first for the
    layer order to hold — see client/main.js. */
 @layer components {

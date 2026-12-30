@@ -1,5 +1,5 @@
 // The right panel on the game list: one field and a button, or a link to the game the
-// caller already has open. Replaces the `gameItemPostForm` template.
+// caller already has open.
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import type { Mongo } from 'meteor/mongo';

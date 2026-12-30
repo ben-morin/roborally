@@ -1,8 +1,7 @@
 // `/select/:_id`: the board catalog, alone in one panel; picking a board goes back to the
-// lobby, which has the actions, seats and game options. The route used to hold the page on
-// the loading template until its two subscriptions landed, then send an unknown game home
-// and a started one to its board; the same three steps, in the same order, as one component.
-// An id that names no game is the 404 now, and only a game removed under the reader goes home.
+// lobby, which has the actions, seats and game options. The page shows the loading line until
+// its two subscriptions land. A started game goes to its board, an id that names no game is the
+// 404, and a game removed under the reader goes home.
 import { Navigate } from 'react-router';
 import { useSubscribe, useTracker } from 'meteor/react-meteor-data';
 import { Games } from '../../../collections/games.ts';

@@ -1,5 +1,5 @@
 // Relative timestamps ("created 5 minutes ago", the chat's "5m") and the full date their
-// hover text shows. `formatDate` was a global Blaze helper until P8 step 4.
+// hover text shows.
 const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
 
 const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [

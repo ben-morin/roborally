@@ -1,5 +1,5 @@
-// Who has taken a seat, and how many the board wants. Replaces the `players` template. Each
-// seat shows its robot; the owner gets an X on every other seat, to remove that player.
+// Who has taken a seat, and how many the board wants. Each seat shows its robot; the owner gets
+// an X on every other seat, to remove that player.
 import { useFind, useSubscribe, useTracker } from 'meteor/react-meteor-data';
 import { GameState } from '../../../both/gamestate.ts';
 import { robotShapeFor } from '../../../both/robotShapes.ts';
@@ -39,14 +39,13 @@ export function PlayerList() {
   const gameId = useRouteParam('_id');
   const gamesLoading = useSubscribe('games')();
   const playersLoading = useSubscribe(gameId ? 'players' : undefined, gameId)();
-  // Unfiltered on purpose, as the helper this replaces was: the `players` publication sends
-  // one game's seats, so the local collection is that game's.
+  // Unfiltered on purpose: the `players` publication sends one game's seats, so the local
+  // collection is that game's.
   const players = useFind(() => Players.find());
   const game = useTracker(() => (gameId ? Games.findOne(gameId) : undefined), [gameId]);
   const userId = useTracker(() => Meteor.userId());
 
-  // The route used to hold the whole page on a `loading` template until the subscriptions
-  // landed; the panel says nothing rather than saying something wrong.
+  // Until the subscriptions land, the panel says nothing rather than something wrong.
   if (gamesLoading || playersLoading) return null;
 
   // Both bounds, because both are refused: the maximum is what a board change can break.

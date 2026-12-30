@@ -111,7 +111,7 @@ describe('games', () => {
   });
 
   // Server-side turn bookkeeping: several kilobytes of players, cards and deck that no
-  // template reads, on a publication that ships whole documents to everyone.
+  // component reads, on a publication that ships whole documents to everyone.
   it('withholds the segment snapshot and keeps the rest of the document', async () => {
     await Games.insertAsync({
       name: 'only',

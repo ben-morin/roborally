@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 // Proves the React half of the harness before anything depends on it: @testing-library/react
 // renders into jsdom, userEvent drives a click through to a re-render, and the jest-dom
-// matchers are wired into vitest's `expect` (D12 — imported here, not from a setup file, so
-// the node-only server tests never load react-dom). It is also the automatic-JSX-runtime
-// check on the vitest side: nothing below imports the React namespace, so a classic runtime
-// would fail here with `React is not defined` exactly as it would in the browser bundle.
+// matchers are wired into vitest's `expect` (imported here, not from a setup file, so the
+// node-only server tests never load react-dom). It is also the automatic-JSX-runtime check on
+// the vitest side: nothing below imports the React namespace, so a classic runtime would fail
+// here with `React is not defined` exactly as it would in the browser bundle.
 import '@testing-library/jest-dom/vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';

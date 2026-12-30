@@ -16,12 +16,11 @@
 // leaves a program phase where everyone has submitted, which only the sweep's PROGRAM
 // path picks up, and a crash inside the respawn phase needs its phase logic.
 //
-// Budget: the whole file must stay well under the ~5 s the plan allows the suite to grow
-// by. It exercises every write index at full resolution; if that ever stops fitting, thin
-// the indices here and say so in this comment — never silently. Thinned once: the timed
-// turn is the full turn, write for write, until the claim that ends its deal, and nothing
-// before the deal reads the option. Its play segment at full resolution took the file from
-// 2.2 s to 4 s, so its crash points start at the DEAL claim.
+// Budget: the whole file must stay well under ~5 s. It exercises every write index at full
+// resolution; if that ever stops fitting, thin the indices here and say so in this comment —
+// never silently. Thinned once: the timed turn is the full turn, write for write, until the
+// claim that ends its deal, and nothing before the deal reads the option. Its play segment at
+// full resolution took the file from 2.2 s to 4 s, so its crash points start at the DEAL claim.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { crashAtWrite, resetFakeCollections, SimulatedCrash, writeCount } from '../setup.js';
 import { insertCards, insertDeck, insertGame, insertPlayer } from '../helpers/fixtures.js';

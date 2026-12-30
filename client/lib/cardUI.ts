@@ -1,11 +1,10 @@
-// Pure presentation logic: turns a list of card ids into the property bags the Blaze
-// card templates render. No Blaze, no Meteor, no DOM — lifted out of
-// client/views/cards/cards.js so it can be tested directly.
+// Pure presentation logic: turns a list of card ids into the property bags the card components
+// render. No React, no Meteor, no DOM, so it can be tested directly.
 import { CardLogic } from '../../both/cardlogic.ts';
 import { GameLogic } from '../../both/gamelogic.ts';
 
 // One bag per card. Everything but `cardId` is conditional, which is what makes the rest
-// optional — a template reads what its own case put there.
+// optional — a component reads what its own case put there.
 interface UICard {
   cardId: number;
   slot?: number;

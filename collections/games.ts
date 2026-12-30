@@ -50,8 +50,7 @@ export interface SegmentSnapshot {
 // cycle with this module.
 //
 // The predicate is what lets `takeSnapshotAsync` take a plain `string` for its segment; it
-// cannot promise more than `string` because the phase value domains are still a later
-// tightening pass.
+// cannot promise more than `string` because the schema types the phases as plain strings.
 function isSegmentEntry(phase: string | undefined): phase is string {
   return phase === GameState.PHASE.DEAL || phase === GameState.PHASE.PLAY;
 }
@@ -70,7 +69,7 @@ async function takeSnapshotAsync(game: GameDoc, segment: string): Promise<Segmen
 
 // The document's fields and the transform's methods, merged: the interface carries the
 // fields so `this` is typed inside the class, and `Object.create(Game.prototype)` below is
-// what joins the two at runtime — the same prototype-not-constructor shape as before.
+// what joins the two at runtime — through the prototype, not a constructor.
 // `GameDoc` is declared with the schema further down, where the fields are.
 // How many failed replays a game gets before the stalled-turn sweep in server/resume.ts
 // stops picking it up. Without a cap a game whose replay cannot succeed is swept every
@@ -328,8 +327,8 @@ const schema = {
   // Epoch milliseconds, like Chat's. Not a Date.
   submitted: Number,
   started: Boolean,
-  // GameState.PHASE.* / PLAY_PHASE.* / RESPAWN_PHASE.* — plain strings for now; the value
-  // domains are a later tightening pass.
+  // GameState.PHASE.* / PLAY_PHASE.* / RESPAWN_PHASE.* — plain strings, so the schema does not
+  // check the value.
   gamePhase: String,
   playPhase: String,
   respawnPhase: String,

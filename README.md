@@ -8,10 +8,8 @@ TypeScript. The app is written as ES modules throughout and compiled with Meteor
 
 This project is a Meteor 3 port of the [blinkingnoise/roborally](https://github.com/blinkingnoise/roborally) Meteor 2 fork of the original
 [marcelpanse/roborally](https://github.com/marcelpanse/roborally) Meteor-based project. It began as an update to Meteor 3 and modern dependencies, and has grown well past that.
-The core rules of play still come from the original, but the models and game logic are now TypeScript, the turn
-engine is largely reworked (a turn interrupted by a server restart resumes), many rules bugs are fixed, and there
-are new features such as timed rounds and joining a game that has already started. A new repository was created for
-this port to avoid confusion with the original Meteor 1 and 2 versions.
+The core rules of play still come from the original, but the turn engine is largely reworked and many rules bugs
+are fixed. A new repository was created for this port to avoid confusion with the original Meteor 1 and 2 versions.
 
 Goals of this project:
 
@@ -20,6 +18,19 @@ Goals of this project:
 - replace the Blaze/Bootstrap UI with React/Tailwind
 - stabilize gameplay
 - run in docker
+
+Improvements over the Meteor 2 version:
+
+- turns that resume after a server restart
+- TypeScript throughout, with an automated test suite and a browser test
+- tighter security: every write goes through a checked server method, with rate limits
+- admin screens to manage users and games
+- a layout for phones
+- timed rounds, and joining a game that has already started
+- a ranking page with a podium and stats
+- redrawn robots, with a choice of shape
+- in-game chat with pop-ups and a window of its own
+- unique usernames, editable profiles and an optional sign-up allowlist
 
 ## running
 

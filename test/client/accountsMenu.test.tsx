@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 // The accounts widget, one test per state the logged-out panel can be in. The server seam
-// (client/views/accounts/accountsApi.ts) is mocked, so what is under test is the wiring:
-// which call each form makes, what it does with the answer, and what the panel then says.
-// The wording is the Blaze widget's, kept verbatim, so these strings are deliberately
-// literal — a reworded message is a change users would notice.
+// (client/views/accounts/accountsApi.ts) is mocked, so what is under test is the wiring: which
+// call each form makes, what it does with the answer, and what the panel then says. The wording
+// is kept verbatim, so these strings are deliberately literal — a reworded message is a change
+// users would notice.
 import '@testing-library/jest-dom/vitest';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';

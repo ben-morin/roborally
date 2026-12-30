@@ -1,7 +1,6 @@
-// The app's one dialog, as a promise. `modalAlert` and `modalConfirm` keep the signatures
-// the twenty call sites have always used; behind them is a small store that the `Modal`
-// component in client/views/layout/Modal.tsx renders from. It used to drive a Bootstrap
-// modal that lived in the Blaze layout's markup.
+// The app's one dialog, as a promise. `modalAlert` and `modalConfirm` are what every call site
+// uses; behind them is a small store that the `Modal` component in
+// client/views/layout/Modal.tsx renders from.
 
 export interface DialogRequest {
   text: string;
@@ -12,7 +11,7 @@ export interface DialogRequest {
 
 const queue: DialogRequest[] = [];
 const listeners = new Set<() => void>();
-// A call with no text re-shows the last message, as the old markup-reusing version did.
+// A call with no text re-shows the last message.
 let lastText = '';
 
 function emit() {

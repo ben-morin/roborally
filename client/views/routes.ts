@@ -1,5 +1,5 @@
 // The URLs, in one place. Components build a link or a navigation from these rather
-// than spelling a path, which is what `FlowRouter.path('game.page', { _id })` used to do.
+// than spelling a path.
 export const paths = {
   gameList: () => '/',
   ranking: () => '/ranking',
@@ -12,8 +12,8 @@ export const paths = {
   adminGames: () => '/admin/games',
 };
 
-// The route names the Blaze router used, kept for the one component that asks which page
-// it is on, each with the pattern React Router matches it by. The admin ones are new.
+// The route names, for a component that asks which page it is on, each with the pattern
+// React Router matches it by.
 export const ROUTE_PATTERNS = {
   'gamelist.page': '/',
   'ranking.page': '/ranking',

@@ -12,8 +12,8 @@ import { check, type Pattern } from 'meteor/jam:easy-schema';
 // so the mapping stays ours. (The two are mutually exclusive; passing both throws at
 // definition time.)
 //
-// The publications that take a `gameId` use `gameIdOnly` too. They used to pass whatever
-// arrived straight into a Mongo query.
+// The publications that take a `gameId` use `gameIdOnly` too, so nothing unchecked reaches a
+// Mongo query.
 
 // A failed `check` throws a ValidationError: `error: 'validation-error'` (a string),
 // `reason: 'Validation failed'` (the same for every failure), and the part worth reading in
@@ -24,7 +24,7 @@ import { check, type Pattern } from 'meteor/jam:easy-schema';
 //
 // `catch` binds `unknown` under strict, so the two fields the mapping reads are narrowed
 // first. Every one of them is optional, so the guard has nothing to test but the primitives
-// that could not carry them; anything else thrown lands on the generic message, as before.
+// that could not carry them; anything else thrown lands on the generic message.
 interface ValidationError {
   details?: { message: string }[];
   reason?: string;

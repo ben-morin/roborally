@@ -1,8 +1,7 @@
 // The card panel on the board page: the phase label and the programming timer, the
 // player's hand and registers, their own status row (an onlooker's box to ask for a seat
 // instead), and one row per other player, where the owner has an X to remove that player.
-// Replaces the `cards` template. `CardPanel` rather than `Cards` because that is the
-// collection this file reads — the clash `chat` → `ChatPanel` solved at step 5.
+// `CardPanel` rather than `Cards` because that is the collection this file reads.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent, ReactNode } from 'react';
 import type { Mongo } from 'meteor/mongo';
@@ -78,7 +77,7 @@ const ROUNDS_TAG =
   'inline-flex h-[22px] shrink-0 items-center rounded-full border border-line px-2.5 text-xs font-semibold whitespace-nowrap text-muted';
 const GRID = 'grid grid-cols-[repeat(5,minmax(0,var(--card)))] justify-center gap-1.5';
 
-/** The heading. The template's `gameState` helper, switch for switch. */
+/** The heading. */
 function phaseLabel(game: Game, player: Player | undefined, userId: string | null) {
   switch (game.gamePhase) {
     case GameState.PHASE.IDLE:
@@ -99,7 +98,7 @@ function phaseLabel(game: Game, player: Player | undefined, userId: string | nul
         case GameState.PLAY_PHASE.MOVE_BOTS:
           return 'Move bots';
         case GameState.PLAY_PHASE.MOVE_BOARD:
-          // Not the template's "Moving board elements": two lines shook the column every register.
+          // Short on purpose: a label of two lines would shake the column every register.
           return 'Move board';
         case GameState.PLAY_PHASE.LASERS:
           return 'Fire lasers';
@@ -180,8 +179,8 @@ export function CardPanel({ seatsLoaded = true, children }: CardPanelProps) {
   const gameId = useRouteParam('_id');
   const game = useTracker(() => (gameId ? Games.findOne(gameId) : undefined), [gameId]);
   const userId = useTracker(() => Meteor.userId());
-  // Unfiltered by game on purpose, as the helper this replaces was: the `players`
-  // publication sends one game's seats, so the local collection is that game's.
+  // Unfiltered by game on purpose: the `players` publication sends one game's seats, so the
+  // local collection is that game's.
   const player = useTracker(() => (userId ? Players.findOne({ userId }) : undefined), [userId]);
   const others =
     useFind<Player>(() => {
@@ -212,7 +211,7 @@ export function CardPanel({ seatsLoaded = true, children }: CardPanelProps) {
   );
 
   // The register slot the next hand click fills; null until the player picks one, so
-  // the first empty slot decides. The template kept it in a module-level ReactiveDict.
+  // the first empty slot decides.
   const [pickedSlot, setPickedSlot] = useState<number | null>(null);
   // The clock both countdowns are computed from, advanced once a second while one runs.
   const [now, setNow] = useState(0);
@@ -316,8 +315,8 @@ export function CardPanel({ seatsLoaded = true, children }: CardPanelProps) {
   const onPowerClick = () => {
     togglePowerDown({ gameId: game._id }).then(
       (powerState) => {
-        // Kept from the template. `togglePowerDownAsync` never returns OFF — it only ever
-        // toggles ON ↔ DOWN, and OFF → ON — so this branch has never run.
+        // `togglePowerDownAsync` never returns OFF — it only ever toggles ON ↔ DOWN, and OFF →
+        // ON — so this branch never runs.
         if (powerState === GameLogic.OFF && player) {
           setPickedSlot(0);
           deselectAllCards({ gameId: player.gameId }).catch((error) => modalAlert(error.reason));
@@ -383,7 +382,7 @@ export function CardPanel({ seatsLoaded = true, children }: CardPanelProps) {
                       <Card
                         key={card.class ? card.cardId : `lost-${index}`}
                         card={card}
-                        // A slot lost to damage has no card and, as in the template, no handler.
+                        // A slot lost to damage has no card and no handler.
                         onClick={card.class ? () => onHandClick(card) : undefined}
                       />
                     ))}
@@ -411,8 +410,8 @@ export function CardPanel({ seatsLoaded = true, children }: CardPanelProps) {
                   <h4 className="sr-only">Registers</h4>
                   <div className={`playing mt-1.5 ${GRID}`}>
                     {addUIData(chosen, false, player.lockedCnt(), true, deckSize).map((card) => (
-                      // Keyed by slot and content, as the template's per-item nodes were: a slot
-                      // that fills or empties is a new node, not a transition between two looks.
+                      // Keyed by slot and content: a slot that fills or empties is a new node,
+                      // not a transition between two looks.
                       <Card
                         key={`${card.slot}-${card.cardId}`}
                         card={card}

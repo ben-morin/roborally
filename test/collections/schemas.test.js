@@ -19,8 +19,8 @@ import { Stats } from '../../collections/stats.ts';
 
 const COLLECTIONS = { Cards, Chat, Decks, Games, Highscores, JoinRequests, Players, Stats };
 
-// name -> { required, optional }. Each collection lands here in the commit that attaches
-// its schema, so a collection missing from this table has no schema attached yet.
+// name -> { required, optional }. Every collection with a schema has a row here, so a
+// collection missing from this table has no schema attached.
 const EXPECTED = {
   Cards: {
     // Every field, every time: one insert site writes all five, and nothing arrives late.

@@ -1,7 +1,7 @@
-// One card: a hand card, a register slot, or a card in somebody's small hand. Replaces
-// the `card` template. The property bag is what client/lib/cardUI.ts builds, unchanged;
-// the class names it carries (`available`, `played`, `chosen`, `locked`, the card type)
-// are what the stylesheet draws and what the browser journey selects.
+// One card: a hand card, a register slot, or a card in somebody's small hand. The property bag
+// is what client/lib/cardUI.ts builds, unchanged; the class names it carries (`available`,
+// `played`, `chosen`, `locked`, the card type) are what the stylesheet draws and what the
+// browser journey selects.
 import type { KeyboardEvent } from 'react';
 import type { addUIData } from '../../lib/cardUI.ts';
 
@@ -14,8 +14,7 @@ export interface CardProps {
   // Seconds left on the programming timer, shown inside the cursor slot while it runs.
   timeLeft?: number;
   // Present on the player's own hand and registers only. A card without a handler is
-  // somebody else's, and a click on it does nothing — which is what the Blaze handlers
-  // had to check for by hand.
+  // somebody else's, and a click on it does nothing.
   onClick?: () => void;
 }
 

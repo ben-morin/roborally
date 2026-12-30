@@ -1,6 +1,5 @@
 // Which register slot the next clicked card should go into. Pure functions over the
-// chosen-cards array — lifted out of client/views/cards/cards.js, where they used to read
-// the Cards collection directly and so could only be exercised through a live template.
+// chosen-cards array: they read no collection, so they can be tested directly.
 import { CardLogic } from '../../both/cardlogic.ts';
 import { GameLogic } from '../../both/gamelogic.ts';
 

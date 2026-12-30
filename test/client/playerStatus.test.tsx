@@ -151,7 +151,7 @@ describe('PlayerStatus', () => {
 
   it('labels a robot that is powered down this turn', async () => {
     const waiting = await renderRow({ powerState: GameLogic.OFF, submitted: false });
-    // During programming the label waits for the submit, as the template's did.
+    // During programming the label waits for the submit.
     expect(pill()).not.toBeInTheDocument();
     waiting.unmount();
 

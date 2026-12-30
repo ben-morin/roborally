@@ -312,9 +312,9 @@ async function rebuildOptionPilesAsync() {
 }
 
 // Games that finished before `winnerUserId` existed carry only the winner's display name.
-// Resolve it from that game's own players, which is unambiguous unless two of them shared
-// a name — the very collision this change is about — so skip those rather than guess.
-// Anyone who left the game is unresolvable too: leaveGame deletes the Players document.
+// Resolve it from that game's own players, which is unambiguous unless two of them shared a
+// name, so skip those rather than guess. Anyone who left the game is unresolvable too:
+// leaveGame deletes the Players document.
 async function backfillWinnerUserIdsAsync() {
   const finished = await Games.find({
     winner: { $exists: true, $ne: 'Nobody' },

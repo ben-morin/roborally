@@ -1,5 +1,5 @@
 // The board the game will be played on, at preview size, with the owner's way into the
-// board-select page. Replaces the `selectedBoard` template.
+// board-select page.
 import type { MouseEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { useSubscribe, useTracker } from 'meteor/react-meteor-data';
@@ -66,8 +66,8 @@ export function SelectedBoard() {
         </div>
       </div>
       {game && game.userId === userId && (
-        // The captions inside .selected-board float, so this row has to clear them; the
-        // Blaze version did not and the button sat on top of them.
+        // The captions inside .selected-board float, so this row has to clear them, or the
+        // button sits on top of them.
         <p className="mt-4 clear-both text-center">
           {/* `select` is contract: the browser journey clicks `a.select`. */}
           <a className={`${CHANGE_BOARD} select`} href="#" onClick={onSelect}>

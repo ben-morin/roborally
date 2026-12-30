@@ -1,5 +1,5 @@
 // The lobby index: every game the `games` publication sends, split into open, active and
-// finished. Replaces the `gameList` template.
+// finished.
 import type { ReactNode } from 'react';
 import type { Mongo } from 'meteor/mongo';
 import { Link } from 'react-router';
@@ -60,7 +60,7 @@ export function GameList() {
   );
 
   // Held back until the subscription lands, so an empty list is an answer rather than a
-  // wrong one flashed at the reader — which is what the Blaze version did.
+  // wrong one flashed at the reader.
   const loading = isLoading();
 
   return (

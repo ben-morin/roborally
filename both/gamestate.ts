@@ -194,8 +194,7 @@ async function playDealPhase(game: Game) {
       if (!player.optionalInstantPowerDown) {
         player.submitted = true;
         player.damage = 0;
-        // Covers announced power-downs too — until now no power-down ever reached
-        // the chat (togglePowerDown only console.logs), only the panel badge.
+        // Covers announced power-downs too: togglePowerDown writes nothing to the chat.
         await player.chatAsync('is powered down this turn');
       }
     }
@@ -335,12 +334,12 @@ async function insertJoinerAsync(
   return playerId;
 }
 
-// A guest the owner lets in while the players program takes the seat at once, with a hand,
-// and the clock makes room: a timed round starts over for everybody, and an untimed game's
-// last-player clock stops, since two players now owe cards. Null when the moment is wrong —
-// the clock has run out, nobody else still owes cards, a robot is off its archive, the guest
-// is not here or no robot is free — and the request then waits for the deal, as before.
-// Otherwise the chat line that announces the seat, for the caller to say after its own.
+// A guest the owner lets in while the players program takes the seat at once, with a hand, and
+// the clock makes room: a timed round starts over for everybody, and an untimed game's
+// last-player clock stops, since two players now owe cards. Null when the moment is wrong — the
+// clock has run out, nobody else still owes cards, a robot is off its archive, the guest is not
+// here or no robot is free — and the request then waits for the deal. Otherwise the chat line
+// that announces the seat, for the caller to say after its own.
 async function seatInProgramAsync(gameId: string, request: JoinRequestDoc) {
   const game = await Games.findOneAsync(gameId);
   if (!game || !programSeatOpen(game)) return null;

@@ -271,10 +271,10 @@ export class CardLogic {
     9, // step 3
   ];
 
-  // The option cards a game deals, keyed by name. A dictionary rather than a list
-  // because nothing may depend on the order: the decks store these names, and a card
-  // added in the middle of a list used to re-point every position after it.
-  // Commented lines are options the rules have and this app does not implement yet.
+  // The option cards a game deals, keyed by name. A dictionary rather than a list because
+  // nothing may depend on the order: the decks store these names, and a card added in the
+  // middle of a list would re-point every position after it. Commented lines are options the
+  // rules have and this app does not implement yet.
   static _option_cards: Readonly<Record<string, string>> = {
     // Abort Switch: Replaces a register card with a random one from the deck, and does the same for all remaining registers.
     ablative_coat: 'Absorbs the next 30% damage your robot receives.',

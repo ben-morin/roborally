@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-// The route table and the five pages: which components each page puts in which column,
-// the two started-game redirects, the loading state and the unknown-id bounces that the
-// FlowRouter actions used to own. Mounted through the real route table in a memory router,
-// so a test drives a URL and reads the page that comes out.
+// The route table and the five pages: which components each page puts in which column, the two
+// started-game redirects, the loading state and the unknown-id bounces. Mounted through the
+// real route table in a memory router, so a test drives a URL and reads the page that comes
+// out.
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';

@@ -1,7 +1,6 @@
-// The navbar's accounts widget: the "Sign in" link or the display name, the panel that
-// drops out of it, and the two dialogs the emailed links raise. It replaces a Blaze
-// widget whose flows and wording this mirrors — the messages are the ones users have been
-// reading for years, so they are kept verbatim.
+// The navbar's accounts widget: the "Sign in" link or the display name, the panel that drops
+// out of it, and the two dialogs the emailed links raise. Users know the messages, so keep
+// their wording verbatim.
 //
 // The panel is opened by React state and dismissed by hand (outside click, Escape); the
 // dialogs are fixed overlays of the panel's own making.
@@ -79,8 +78,8 @@ interface PanelProps {
   dispatch: Dispatch<PanelAction>;
 }
 
-// Above the buttons and centred, which is where the widget this replaces put it. Every
-// panel state renders it in that one spot rather than the container doing it once.
+// Above the buttons and centred. Every panel state renders it in that one spot rather than the
+// container doing it once.
 function Messages({ panel }: { panel: Panel }) {
   if (!panel.error && !panel.info) return null;
   return (

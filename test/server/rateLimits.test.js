@@ -3,10 +3,9 @@
 // that still exists (the limiter matches on the method name as a string, so a rename
 // silently unlimits it), and how the buckets are keyed.
 //
-// The rules used to live in one server-side table that this test imported and read back,
-// so it could not disagree with them. They are now a `rateLimit:` line on seven
-// `createMethod` definitions in four files, so the numbers below are a literal instead:
-// this test is what stops one drifting where nothing else would notice.
+// The rules are a `rateLimit:` line on seven `createMethod` definitions in four files, and the
+// numbers below are a literal copy: this test is what stops one drifting where nothing else
+// would notice.
 import { describe, expect, it } from 'vitest';
 import '../helpers/server.js';
 import { registeredRateLimits } from 'meteor/ddp-rate-limiter';
@@ -65,15 +64,14 @@ describe('method rate limits', () => {
     }
   });
 
-  // No two connections ever share a bucket. The limiter keys a bucket on the values of
-  // every matcher field, and jam:method's rule matches on address, connection *and* user,
-  // so the bucket is at least as fine as the per-connection rule this replaced. That
-  // fineness is the point: every one of these is reachable while logged out — six before
-  // their login check throws and `resendVerificationEmail` by design — and a bucket keyed
-  // on `userId` alone would file every logged-out caller into one shared bucket, a denial
-  // of service against sign-up rather than a rate limit.
-  // The price is that an anonymous flood still costs the attacker a new DDP connection
-  // per bucket, which is the same price as before.
+  // No two connections ever share a bucket. The limiter keys a bucket on the values of every
+  // matcher field, and jam:method's rule matches on address, connection *and* user, so the
+  // bucket is at least as fine as a per-connection rule. That fineness is the point: every one
+  // of these is reachable while logged out — six before their login check throws and
+  // `resendVerificationEmail` by design — and a bucket keyed on `userId` alone would file every
+  // logged-out caller into one shared bucket, a denial of service against sign-up rather than a
+  // rate limit. The price is that an anonymous flood still costs the attacker a new DDP
+  // connection per bucket.
   it('buckets per connection, address and user', () => {
     for (const rule of registeredRateLimits()) {
       expect(rule.matcher.type).toBe('method');

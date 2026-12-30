@@ -1,8 +1,7 @@
-// One player's row on the card panel: robot, name, lives and damage, the next checkpoint,
-// then the five register slots as the rest of the table sees them, the status pill and
-// any option cards, and for the owner an X to remove the player. Replaces the `playerStatus`
-// template. `PlayerHeader` and `OptionCards` are exported because the card panel also puts
-// them around the player's own hand, where the template repeated the markup.
+// One player's row on the card panel: robot, name, lives and damage, the next checkpoint, then
+// the five register slots as the rest of the table sees them, the status pill and any option
+// cards, and for the owner an X to remove the player. `PlayerHeader` and `OptionCards` are
+// exported because the card panel also puts them around the player's own hand.
 import { useTracker } from 'meteor/react-meteor-data';
 import { CardLogic } from '../../../both/cardlogic.ts';
 import { GameLogic } from '../../../both/gamelogic.ts';
@@ -163,7 +162,7 @@ export function PlayerStatus({
   const powerDownPlayed = alive && player.powerState === GameLogic.DOWN;
   const programming = game.gamePhase === GameState.PHASE.PROGRAM;
 
-  // The template's three-way `{{#if}}`, in its order.
+  // The first match wins, so the order matters.
   let pill: [string, string] | null = null;
   if (!alive) {
     pill = ['no archives', PILL_DANGER];
@@ -173,7 +172,7 @@ export function PlayerStatus({
     pill = ['submitted', PILL_BRAND];
   }
   // A robot powered down for the turn holds no program: the deal skipped it and its
-  // slots are five blanks. The pill says so; the template drew the blanks as well.
+  // slots are five blanks. The pill says so, so the blanks are not drawn.
   const showRegister = pill?.[0] !== 'powered down' && (cards.length > 0 || powerDownPlayed);
 
   return (

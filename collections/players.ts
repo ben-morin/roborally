@@ -11,10 +11,10 @@ import { Chat } from './chat.ts';
 import { Decks } from './deck.ts';
 import { Games, type Game } from './games.ts';
 
-// The document's fields and the transform's methods, merged: the interface carries the
-// fields so `this` is typed inside the class, and `Object.create(Player.prototype)` below
-// is what joins the two at runtime — the same prototype-not-constructor shape as before.
-// `PlayerDoc` is declared with the schema further down, where the fields are.
+// The document's fields and the transform's methods, merged: the interface carries the fields
+// so `this` is typed inside the class, and `Object.create(Player.prototype)` below is what
+// joins the two at runtime — through the prototype, not a constructor. `PlayerDoc` is declared
+// with the schema further down, where the fields are.
 export interface Player extends PlayerDoc {}
 export class Player {
   // A player always belongs to a game, so the reads below assert rather than narrow: the

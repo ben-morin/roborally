@@ -1,6 +1,5 @@
 // The room's messages and the send form.
-// Replaces the `chat` template. `ChatPanel` rather than `Chat` because the collection this
-// file reads is `Chat` — the clash `players` → `PlayerList` solved at step 4.
+// `ChatPanel` rather than `Chat` because `Chat` is the name of the collection.
 import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import type { FormEvent } from 'react';
 import { useTracker } from 'meteor/react-meteor-data';
@@ -70,8 +69,7 @@ export function ChatBox({ room, fill = false }: ChatBoxProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const landed = useRef(false);
 
-  // The `onRendered` this replaced glided down from the oldest line on every load. Now the
-  // room's first landing jumps before paint, and only a line that comes after it glides.
+  // The room's first landing jumps before paint, and only a line that comes after it glides.
   useLayoutEffect(() => {
     const printer = scroller.current;
     if (loading || !printer) {

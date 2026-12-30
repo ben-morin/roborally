@@ -1,5 +1,4 @@
-// Resolves `meteor/jam:easy-schema` for the collection modules and (from step 8) the
-// method-argument shapes.
+// Resolves `meteor/jam:easy-schema` for the collection modules and the method-argument shapes.
 //
 // This is a deliberate PASS-THROUGH: `check` validates nothing. Rejections are not
 // testable out here — the real package's value comes from two implementations that must

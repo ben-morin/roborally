@@ -34,10 +34,10 @@ import { newCardsDoc, newPlayerDoc, Players, type Player } from '../../collectio
 // That import direction is also why nothing here may reach into `server/`: Meteor leaves it
 // out of the client bundle, so the specifier would have no target.
 
-// The seating half of `joinGame`, lifted out so `createGame` can finish the job itself.
-// It used to end with a nested `Meteor.callAsync` of `joinGame`, which still works on the
-// server (a nested call inherits `userId`), but a method calling a method is one more
-// thing every reader and the test harness has to model. A plain function is not.
+// The seating half of `joinGame`, a plain function so `createGame` can finish the job
+// itself. A nested `Meteor.callAsync` of `joinGame` would work on the server too (it inherits
+// `userId`), but a method calling a method is one more thing every reader and the test
+// harness has to model.
 //
 // `user` is whatever `Meteor.userAsync()` resolved to at the call site, and both callers
 // are `open: false` methods, so the package's logged-in check has already run and null is
@@ -86,8 +86,7 @@ export const createGame = createMethod({
     if (problem) throw new Meteor.Error(400, problem);
     const author = getUsername(user);
 
-    // Every game opens on `default`; the owner picks another board from board select. The
-    // name used to double as a board lookup, which was the only way onto a dev board.
+    // Every game opens on `default`; the owner picks another board from board select.
     const board = BoardBox.getBoard('default');
     const game = {
       name: postAttributes.name.trim(),
@@ -334,10 +333,8 @@ export async function handOnAsync(game: Game, formerOwnerId: string, livingOnly 
   }
 }
 
-// The owner's counterpart to leaveGame: the whole game goes, rows and all. It replaces a
-// client-side `Games.remove(id)` that landed through the app's only `allow` rule and took
-// the game document alone, leaving its players, cards, deck and chat behind as orphans.
-// That rule is gone with it, so nothing writes to a collection from the browser now.
+// The owner's counterpart to leaveGame: the whole game goes, rows and all. Removing the
+// game document alone would leave its players, cards, deck and chat behind as orphans.
 export const cancelGame = createMethod({
   name: 'cancelGame',
   validate: checkArgsWith(schemas.cancelGame),

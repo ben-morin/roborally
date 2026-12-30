@@ -666,8 +666,7 @@ describe('executeLasers', () => {
 // Rules.pdf p.8 ("Repairs & Upgrades"): every repair space discards 1 Damage token,
 // and a wrench/hammer (option) space also draws an Option card. Checkpoint flags count
 // as single repair sites — setup places a number sticker and a single wrench on each
-// flag. (Until 2026-08-21 a plain repair tile healed 3; that was the Milestone 3
-// characterization, now fixed to the rule.)
+// flag.
 describe('executeRepairs', () => {
   it('a plain repair tile heals 1 damage', async () => {
     const board = stubBoard();

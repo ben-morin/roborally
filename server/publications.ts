@@ -15,7 +15,7 @@ import { nudgeGameAsync } from './resume.ts';
 //
 // Whole game documents go out to every client here, so the per-turn snapshot — a copy of
 // the players, cards and deck as they were when the current segment started — is projected
-// away. It is several kilobytes, it is server-only bookkeeping, and no template reads it.
+// away. It is several kilobytes, it is server-only bookkeeping, and no component reads it.
 Meteor.publish('games', function () {
   if (!this.userId) return this.ready();
   return Games.find({}, { limit: 10, sort: { submitted: -1 }, fields: { segmentSnapshot: 0 } });
@@ -100,11 +100,11 @@ const ADMIN_USER_FIELDS = {
   'status.lastLogin.date': 1,
 };
 
-// Sent as the client-only `adminUsers` collection, not into `Meteor.users`. Meteor merges
-// what two publications send about one document per top-level field only, so for an online
-// user `onlineUsers`' `status` won over this one's and the last-login date never arrived
-// (seen on the first screenshot, 2026-11-07). Its own collection also leaves the admin's
-// `Meteor.users` holding what every other screen expects.
+// Sent as the client-only `adminUsers` collection, not into `Meteor.users`. Meteor merges what
+// two publications send about one document per top-level field only, so for an online user
+// `onlineUsers`' `status` would win over this one's and the last-login date would never arrive.
+// Its own collection also leaves the admin's `Meteor.users` holding what every other screen
+// expects.
 Meteor.publish('adminUsers', async function () {
   // Not an error, the same as `onlineUsers` for a visitor: a non-admin just gets nothing.
   if (!this.userId || !isAdminUser(await Meteor.users.findOneAsync(this.userId))) {

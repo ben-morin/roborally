@@ -21,7 +21,7 @@ export type DeckDoc = Doc<typeof schema>;
 
 // The document's fields and the transform's methods, merged: the interface carries the
 // fields so `this` is typed inside the class, and `Object.create(Deck.prototype)` below is
-// what joins the two at runtime — the same prototype-not-constructor shape as before.
+// what joins the two at runtime — through the prototype, not a constructor.
 export interface Deck extends DeckDoc {}
 export class Deck {
   // Persist this deck back as a whole document, the way every deck write already worked

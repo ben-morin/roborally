@@ -37,7 +37,7 @@ const FULL_HAND = [0, 6, 7, 24, 25, 42, 48, 49, 66];
 
 type Overrides = Record<string, unknown>;
 
-/** A live game with the caller seated in it, routed the way FlowRouter would have it. */
+/** A live game with the caller seated in it, mounted at its route. */
 async function seat({
   game: gameOverrides = {},
   player: playerOverrides = {},
@@ -562,7 +562,7 @@ describe('the countdown', () => {
     expect(countdownState()).not.toHaveAttribute('data-countdown');
   });
 
-  // The old pulse, kept for an untimed game: the last 5 s, submitted or not.
+  // An untimed game's pulse: the last 5 s, submitted or not.
   it('still pulses the pill in the last 5 s of an untimed game after the submit', async () => {
     await seat({ game: startedAgo(27), player: { submitted: true } });
 
@@ -814,11 +814,10 @@ describe('the auto-submit', () => {
     expect(call).toHaveBeenCalledWith('playCards', { gameId: game._id, programRound: 3 });
   });
 
-  // Regression: the Blaze helper re-ran on every reactive invalidation while the timer sat
-  // at 0, and every run used to fire another playCards. The duplicates queued behind the
-  // first call — which only returns after the whole turn has played out — and then
-  // executed against the NEXT turn's program phase, submitting five random cards. A React
-  // re-render is the same window, and there are more of them.
+  // Regression: the panel re-renders many times while the timer sits at 0, and each render
+  // could fire another playCards. The duplicates would queue behind the first call — which
+  // only returns after the whole turn has played out — and then execute against the NEXT
+  // turn's program phase, submitting five random cards.
   it('submits only once while the timer stays at zero, however often the panel renders', async () => {
     const call = vi.spyOn(Meteor, 'callAsync').mockResolvedValue(undefined);
     await seat({ game: { timer: 0 } });
@@ -1258,9 +1257,8 @@ describe('card clicks', () => {
     expect(call).not.toHaveBeenCalled();
   });
 
-  // The `card` template served every player's small hand as well as the caller's own, so
-  // its handlers fired for an onlooker with no `Players` row and read `.submitted` off an
-  // undefined player. There is no handler on a small-hand card now; this pins that.
+  // An onlooker has no `Players` row, so a handler that read `.submitted` would throw. A
+  // small-hand card has no handler; this pins that.
   it('does nothing for an onlooker who is not in the game', async () => {
     const call = vi.spyOn(Meteor, 'callAsync').mockResolvedValue(undefined);
     const game = (await insertGame())!;

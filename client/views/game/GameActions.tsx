@@ -1,8 +1,7 @@
 // The lobby's action panel: who made the game, and the join / start / leave / cancel
-// buttons. Replaces the `gamePageActions` template, whose `onCreated` autorun also owned
-// the redirect off a cancelled lobby — see the effect below. Its other redirect, to the
-// board once the game starts, is the route's (LobbyPage) and is not repeated here; nor is
-// an id that names no game, which is the page's 404.
+// buttons. It also owns the redirect off a cancelled lobby — see the effect below. The
+// redirect to the board once the game starts is the route's (LobbyPage), and an id that
+// names no game is the page's 404.
 import { useEffect, useRef } from 'react';
 import type { MouseEvent } from 'react';
 import { useNavigate } from 'react-router';
@@ -46,8 +45,8 @@ export function GameActions() {
     () => Boolean(gameId && userId && Players.findOne({ gameId, userId })),
     [gameId, userId]
   );
-  // Unfiltered on purpose, as the helpers this replaces were: one game's players are what
-  // the `players` publication sends, so the local collection is that game's seats.
+  // Unfiltered on purpose: the `players` publication sends one game's seats, so the local
+  // collection is that game's.
   const playerCnt = useTracker(() => Players.find().count());
   // The owner removed this reader, who may not sit down again.
   const removed = useTracker(() => {
@@ -56,9 +55,9 @@ export function GameActions() {
     return Boolean(JoinRequests.findOne({ _id, status: JOIN_REQUEST_STATUS.DISMISSED }));
   }, [gameId, userId]);
 
-  // The `gamePageActions.onCreated` autorun. `gone` is its latch, kept by the feed: only a
-  // game that was here and is in neither feed now reads as a cancelled one. `redirected` is
-  // its `computation.stop()`, so a re-render inside the same navigation cannot fire twice.
+  // `gone` comes from the feed: only a game that was here and is in neither feed now reads
+  // as a cancelled one. `redirected` stops a re-render inside the same navigation from
+  // firing twice.
   const redirected = useRef(false);
   useEffect(() => {
     if (feed !== 'gone' || redirected.current) return;

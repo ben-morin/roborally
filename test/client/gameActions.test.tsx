@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// The lobby's action panel, and with it the two redirects off the page — the piece the
-// Blaze template drove from an `onCreated` autorun with a `gameLoaded` latch. modalDialogs
-// is mocked so the handlers' own decisions are what gets asserted.
+// The lobby's action panel, and with it the two redirects off the page. modalDialogs is mocked
+// so the handlers' own decisions are what gets asserted.
 import '@testing-library/jest-dom/vitest';
 import { cleanup, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -40,7 +39,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** A lobby the caller is looking at, routed the way FlowRouter would have it. */
+/** A lobby the caller is looking at, mounted at its route. */
 async function openLobby({ ownerId = 'me', seated = false, started = false, max_player = 8 } = {}) {
   // The fixture reads the document straight back, so there is always one.
   const game = (await insertGame({

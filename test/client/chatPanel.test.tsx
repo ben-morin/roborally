@@ -38,7 +38,7 @@ afterEach(() => {
 
 type Phase = (typeof GameState.PHASE)[keyof typeof GameState.PHASE];
 
-/** A game the caller is looking at, routed the way FlowRouter would have it. */
+/** A game the caller is looking at, mounted at its route. */
 async function openGame({
   gamePhase = GameState.PHASE.PROGRAM,
   started = true,

@@ -1,6 +1,6 @@
-// addUIData is the densest piece of presentation logic in the client: it turns raw card
-// ids into the class/priority/type bags the Blaze card templates render, and it decides
-// which cards look locked, chosen, or blank.
+// addUIData is the densest piece of presentation logic in the client: it turns raw card ids
+// into the class/priority/type bags the card components render, and it decides which cards look
+// locked, chosen, or blank.
 import { describe, expect, it } from 'vitest';
 import { addUIData } from '../../client/lib/cardUI.ts';
 import { CardLogic } from '../../both/cardlogic.ts';

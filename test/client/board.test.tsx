@@ -92,7 +92,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** A started game with the caller's robot on it, routed the way FlowRouter would have it. */
+/** A started game with the caller's robot on it, mounted at its route. */
 async function openBoard({
   game: gameOverrides = {},
   player: playerOverrides = {},
@@ -883,7 +883,7 @@ describe('respawn choices', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Start at column 3, row 2' }));
 
-    // Numbers, as the method's schema demands; the template read strings off `dataset`.
+    // Numbers, as the method's schema demands.
     expect(call).toHaveBeenCalledWith('selectRespawnPosition', { gameId: game._id, x: 2, y: 1 });
   });
 

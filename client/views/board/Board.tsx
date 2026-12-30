@@ -1,8 +1,8 @@
-// The board in play: the announce strip, the tile floor, every robot and its archive
-// marker, the laser beams, the respawn pickers, the announced card, and the game-over
-// notice. Replaces the `board` template. The geometry — tiles, robots, lasers, the
-// announce card's animation — stays in game.css; this file positions things from one
-// measured number, the tile size, and drives the animations imperatively (D10).
+// The board in play: the announce strip, the tile floor, every robot and its archive marker,
+// the laser beams, the respawn pickers, the announced card, and the game-over notice. The
+// geometry — tiles, robots, lasers, the announce card's animation — stays in game.css; this
+// file positions things from one measured number, the tile size, and drives the animations
+// imperatively.
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent } from 'react';
 import { useFind, useTracker } from 'meteor/react-meteor-data';
@@ -93,7 +93,7 @@ function chipClass(state: ChipState) {
   }
 }
 
-/** The five register chips. The template's `registerPhases` helper. */
+/** The five register chips. */
 export function registerChips(game: Game): Chip[] {
   return [1, 2, 3, 4, 5].map((register) => ({
     name: `register ${register}`,
@@ -117,8 +117,8 @@ const PLAY_PHASE_NAMES: [phase: string, name: string, narrow: string][] = [
 
 /**
  * The four play-phase chips: everything before the current phase is done, the current one
- * is active, the rest are pending. The template's `playPhases` helper — including its
- * quirk that a phase outside the four (reveal, repairs) marks all of them done.
+ * is active, the rest are pending. A phase outside the
+ * four (reveal, repairs) marks all of them done.
  */
 export function playPhaseChips(game: Game): Chip[] {
   let finished = true;
@@ -227,8 +227,7 @@ export interface LaserGeometry {
 
 /**
  * A robot's beam: a hairline of `tileSize / 15` starting five pixels in from the robot's
- * facing edge, extended to `shotDistance` tiles and then retracted from the far end. The
- * template's `shots` helper, arithmetic unchanged.
+ * facing edge, extended to `shotDistance` tiles and then retracted from the far end.
  */
 export function laserGeometry(shooter: Shooter, tileWidth: number): LaserGeometry {
   const { direction, shotDistance } = shooter;
@@ -339,9 +338,8 @@ function Laser({ index, x, y, direction, shotDistance, tileSize }: LaserProps) {
  * Whether a robot's beam is drawn. `shotDistance` is what the server writes as each robot
  * fires, and it flips the play phase to CHECKPOINTS before it starts firing — so on the
  * first turn a robot reaches this phase with no distance at all, and on later turns with
- * the previous round's. A robot without one has not fired yet and draws nothing; the
- * template drew it anyway and its animation threw on a NaN duration, which Tracker
- * swallowed and React would not.
+ * the previous round's. A robot without one has not fired yet and draws nothing: its
+ * animation would throw on a NaN duration.
  */
 function firesThisRound(player: Player): player is Player & { shotDistance: number } {
   return !player.isPoweredDown() && !player.needsRespawn && typeof player.shotDistance === 'number';
@@ -401,8 +399,8 @@ export function Board() {
   const gameId = useRouteParam('_id');
   const game = useTracker(() => (gameId ? Games.findOne(gameId) : undefined), [gameId]);
   const userId = useTracker(() => Meteor.userId());
-  // Unfiltered by game on purpose, as the helper this replaces was: the `players`
-  // publication sends one game's seats, so the local collection is that game's.
+  // Unfiltered by game on purpose: the `players` publication sends one game's seats, so the
+  // local collection is that game's.
   const players = useFind<Player>(() => Players.find()) ?? [];
   const placed = players.filter(isPlaced);
   // Each player's current name, for the robots' alt text and the announce card's label.
@@ -557,9 +555,9 @@ export function Board() {
       ? game.announceCard
       : null;
   const announcer = announceCard && players.find((p) => p._id === announceCard.playerId);
-  // A card id off the deck: this already throws today, as the template's helper did.
-  // The game's own deck, not the live seat count — see the note on `deckSize` in
-  // collections/games.ts. The fallback covers a game started before that field existed.
+  // A card id off the deck: this throws. The game's own deck, not the live seat count — see the
+  // note on `deckSize` in collections/games.ts. The fallback covers a game started before that
+  // field existed.
   const deckSize = game.deckSize ?? CardLogic.deckSizeFor(playerCnt);
   const announceType = announceCard && CardLogic.cardType(announceCard.cardId, deckSize)!.name;
 
@@ -577,9 +575,9 @@ export function Board() {
     <div>
       <div ref={spaceRef} className="board-space" aria-hidden="true" />
       {gameEnded ? (
-        // The notice takes the strip's place and its box, so the board under it stays put:
-        // a finished game can still be looked at, as the template had it. The card panel's
-        // heading already says "Game over".
+        // The notice takes the strip's place and its box, so the board under it stays put: a
+        // finished game can still be looked at. The card panel's heading already says "Game
+        // over".
         <div className={STRIP_BOX} style={{ width: `${boardWidth}px` }}>
           <h3 className={WINNER}>
             <UserName userId={game.winnerUserId} name={game.winner ?? ''} /> has won the game!

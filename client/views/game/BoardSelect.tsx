@@ -1,5 +1,4 @@
 // The board catalog, one tab per visible group, with the game's current board ringed.
-// Replaces the `boardselect` template, whose three pill tabs are component state here.
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useSubscribe, useTracker } from 'meteor/react-meteor-data';
@@ -38,7 +37,7 @@ export function BoardSelect() {
   const game = useTracker(() => (gameId ? Games.findOne(gameId) : undefined), [gameId]);
 
   // Null until the reader picks a tab, so the game decides which one opens — the game
-  // document arrives after the first render, and the Blaze helper re-ran when it did.
+  // document arrives after the first render.
   const [picked, setPicked] = useState<string | null>(null);
   const tabs = BoardBox.visibleGroups();
   const active = picked ?? tabOf(game?.boardName, tabs);
@@ -52,7 +51,7 @@ export function BoardSelect() {
   }
 
   const shown = tabs.find((tab) => tab.id === active) ?? tabs[0];
-  // No game means nothing to select against, exactly as the Blaze helper's empty list did.
+  // No game means nothing to select against, so the list is empty.
   const boards = game ? shown.boards.map((name) => BoardBox.getBoard(name)) : [];
 
   return (
@@ -74,7 +73,7 @@ export function BoardSelect() {
       >
         {boards.map((board) => (
           // A div rather than a button because the choice holds a heading; the role and
-          // the key handler are what the Blaze version's bare click target never had.
+          // the key handler make it work as one.
           <div
             key={board.name}
             role="button"

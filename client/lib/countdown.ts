@@ -42,7 +42,7 @@ export function countdownState({
 }
 
 /**
- * Whether the timer pill pulses red. An untimed game keeps its old rule, the last 5 s for
+ * Whether the timer pill pulses red. An untimed game pulses for the last 5 s, for
  * everybody who sees the pill. A timed game pulses only when the panel is bright red: for a
  * player who has submitted, red would say "random cards coming" when none are.
  */

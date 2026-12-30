@@ -11,7 +11,7 @@
 @source '../views/**/*.tsx';
 
 /* Element defaults. Preflight resets every element to nothing; these are the few the app
-   sets for the whole document, most of them what base.scss used to set. */
+   sets for the whole document. */
 @layer base {
   /* The board's height follows its width, so a scrollbar that takes width as it comes could
      make the board shorter, go, and come back, forever. */
@@ -55,9 +55,9 @@
   a {
     color: var(--color-teal);
   }
-  /* The display headings: Montserrat, uppercase, as they have been since the Bootstrap 3
-     era. Sizes are the components' business (`text-[22px]` for a page's title, `text-lg` for a panel's); Preflight leaves a
-     heading at the body size until a component says otherwise. */
+  /* The display headings: Montserrat, uppercase. Sizes are the components' business
+     (`text-[22px]` for a page's title, `text-lg` for a panel's); Preflight leaves a heading at
+     the body size until a component says otherwise. */
   h1,
   h2,
   h3 {
@@ -66,8 +66,7 @@
     letter-spacing: 0.02em;
     text-transform: uppercase;
   }
-  /* One focus ring for everything, per the design: the old stylesheets' four `outline: 0`
-     rules went with them. */
+  /* One focus ring for everything, per the design. */
   :focus-visible {
     outline: 2px solid var(--color-teal);
     outline-offset: 2px;
@@ -95,8 +94,8 @@
     /* Heart red is this panel's own red, so the hearts take the dark red to show. */
     --color-heart: var(--color-countdown);
   }
-  /* The page under the 56px navbar, and its two-column grid. Centred text, as the old
-     `header` was: every component was written inside that, and the ones that want left-aligned
+  /* The page under the 56px navbar, and its two-column grid. Centred text:
+     every component is written to inherit it, and the ones that want left-aligned
      text (chat lines, the highscore lists) say so themselves. */
   .page {
     width: 100%;
@@ -260,8 +259,8 @@
   }
 }
 
-/* The one self-hosted face: Montserrat 700, latin subset. Named since the Bootstrap 3 era,
-   never loaded until P8 — every heading rendered Helvetica/Arial. */
+/* The one self-hosted face: Montserrat 700, latin subset. Without this rule every heading
+   falls back to Helvetica/Arial. */
 @font-face {
   font-family: Montserrat;
   font-style: normal;
@@ -309,7 +308,7 @@
   --color-warning: #a67c00;
   --color-priority: #e5d839;
   --color-position-select: #67a50a;
-  /* Readable red on navy: Bootstrap's `red` failed contrast there. */
+  /* Readable red on navy: plain `red` fails contrast there. */
   --color-error: #ff8a7a;
   /* The ranking podium's medals; each clears 4.5:1 on navy as text. */
   --color-medal-gold: #f0c24b;

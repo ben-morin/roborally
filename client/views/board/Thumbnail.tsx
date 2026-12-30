@@ -8,9 +8,8 @@ import { Tiles } from './Tiles.tsx';
 export const PREVIEW_TILE_SIZE = 20;
 
 export interface ThumbnailProps {
-  // Undefined while the game document is missing — the lobby's `boardData` helper hands
-  // over an empty context between a game being cancelled and the redirect off the page.
-  // Blaze drew an empty shell there; there is nothing to draw, so this draws nothing.
+  // Undefined while the game document is missing — between a game being cancelled and the
+  // redirect off the lobby. There is nothing to draw, so this draws nothing.
   board: Board | undefined;
   // Pixels per tile. It sizes both the box and, through `--tile-size`, the tiles game.css
   // draws in it, so the two cannot disagree.

@@ -1,7 +1,5 @@
 // The page: navbar, the routed content (or the landing card for a visitor), the footer and
-// the one dialog. Replaces the `applicationLayout` template, and with it the last Blaze
-// root: the accounts menu is an ordinary child here, where the layout used to mount it by
-// hand into an empty <li>.
+// the one dialog.
 import { NavLink, Outlet } from 'react-router';
 import { useSubscribe, useTracker } from 'meteor/react-meteor-data';
 import { AccountsMenu } from '../accounts/AccountsMenu.tsx';
@@ -145,8 +143,8 @@ function Footer() {
 }
 
 export function AppLayout() {
-  // As the template's `loggingIn` helper had it: the user document, not the id, so a
-  // visitor whose document has not arrived yet sees the landing card for that moment.
+  // The user document, not the id, so a visitor whose document has not arrived yet sees the
+  // landing card for that moment.
   const signedIn = useTracker(() => Meteor.user() != null);
   // One subscription for every <UserName> on the page; one each would be one per chat line.
   // Made at sign-in, so its readiness never covers a feed the server has not sent yet.

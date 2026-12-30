@@ -2,8 +2,7 @@
 // once the game starts, and the game and player options side by side under it; the actions,
 // the seats and the chat on the right, the chat last, where every page keeps it; on a phone the
 // chat is behind the board page's button. Once the game starts, the page is the board's: a replacing redirect,
-// so the back button does not bounce the player forward again. The route used to do this
-// in its action; the `gamePageActions` autorun did it a second time, and that copy is gone.
+// so the back button does not bounce the player forward again.
 import { useSubscribe, useTracker } from 'meteor/react-meteor-data';
 import { Games } from '../../../collections/games.ts';
 import { trackFooter } from '../../helper/trackFooter.ts';

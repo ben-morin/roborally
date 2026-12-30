@@ -64,7 +64,7 @@ describe('countdownState', () => {
 });
 
 describe('pillUrgent', () => {
-  // The old rule, kept: the last 5 s pulse for everybody who sees the pill.
+  // The last 5 s pulse for everybody who sees the pill.
   it('pulses in the last 5 s of an untimed clock, submitted or not', () => {
     for (const isOwing of [true, false]) {
       const clock = { ...untimed, running: true, owing: isOwing };

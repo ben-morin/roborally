@@ -1,8 +1,7 @@
 // The router for component tests. Every component reads its game id from the route and
 // navigates through React Router, so a test mounts it under a memory router set to the
 // page it is testing. `setRoute` picks the URL, `renderAt` renders under it, and
-// `navigations_` lists the paths the component navigated to since the last reset — the
-// shape the old FlowRouter stub had, so the tests read the same way.
+// `navigations_` lists the paths the component navigated to since the last reset.
 import { render } from '@testing-library/react';
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useRef } from 'react';

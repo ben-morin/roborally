@@ -109,14 +109,12 @@ describe('method registration', () => {
     expect(simulatedMethods()).toEqual(['deselectAllCards', 'deselectCard', 'selectCard']);
   });
 
-  // The other half of "the browser writes through a method": no collection may permit a
-  // direct client write. `Games` was the exception until `cancelGame` replaced the lobby's
-  // `Games.remove(id)` — that rule let the owner delete a game document and orphan its
-  // players, cards, deck and chat, and it is gone now. Five declare an all-false block;
-  // `Games`, `JoinRequests` and `Stats` declare none, and a collection with no block at all is
-  // denied by default, so both shapes pass; what fails is a callback that says yes. Rules
-  // are registered at import time and survive resetFakeCollections, so this reads what the
-  // eight modules actually declared.
+  // The other half of "the browser writes through a method": no collection may permit a direct
+  // client write: a client `Games.remove(id)`, say, would orphan the game's players, cards,
+  // deck and chat. Five declare an all-false block; `Games`, `JoinRequests` and `Stats` declare
+  // none, and a collection with no block at all is denied by default, so both shapes pass; what
+  // fails is a callback that says yes. Rules are registered at import time and survive
+  // resetFakeCollections, so this reads what the eight modules actually declared.
   it('lets no collection be written from the client', () => {
     for (const collection of [
       Cards,
@@ -813,8 +811,8 @@ describe('cancelGame', () => {
     expect(await Players.find({ gameId }).countAsync()).toBe(1);
   });
 
-  // Narrower than the allow rule it replaces, and unreachable from the UI: both pages that
-  // render the Cancel button send a started game to its board before they render.
+  // Unreachable from the UI: both pages that render the Cancel button send a started game to
+  // its board before they render.
   it('refuses a started game — leaving is the way out of one', async () => {
     const user = await loginAs();
     const gameId = await Games.insertAsync({

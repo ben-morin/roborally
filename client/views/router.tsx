@@ -1,7 +1,7 @@
-// The route table: one layout, five game pages, the admin screens and the page for an
-// address that is none of them; and the chat's own window, which has no layout. Replaces the
-// FlowRouter table that was client/main.js. `routes` is exported on its own so a test can
-// mount it in a memory router; the browser router is built once, for the entry point.
+// The route table: one layout, five game pages, the admin screens and the page for an address
+// that is none of them; and the chat's own window, which has no layout. `routes` is exported on
+// its own so a test can mount it in a memory router; the browser router is built once, for the
+// entry point.
 import { createBrowserRouter, Navigate } from 'react-router';
 import type { RouteObject } from 'react-router';
 import { AppLayout } from './layout/AppLayout.tsx';

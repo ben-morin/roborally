@@ -150,8 +150,8 @@ export function createMethod(definition) {
     }
   }
 
-  // The harness registry, so registeredMethods() and its Meteor.callAsync keep working
-  // exactly as they did for the Meteor.methods({...}) block this replaces.
+  // The harness registry, so registeredMethods() and its Meteor.callAsync work as they would
+  // for a plain Meteor.methods({...}) block.
   globalThis.Meteor.methods({ [name]: handler });
 
   if (rateLimit) {

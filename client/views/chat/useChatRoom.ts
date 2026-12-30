@@ -19,8 +19,8 @@ export interface ChatRoom {
 export function useChatRoom(): ChatRoom {
   const roomId = useRouteParam('_id') || 'global';
   const loading = useSubscribe('chat', roomId)();
-  // Unfiltered on purpose, as the helper this replaces was: the `chat` publication sends one
-  // room, so the local collection is that room.
+  // Unfiltered on purpose: the `chat` publication sends one room, so the local collection is
+  // that room.
   const lines = useFind(() => Chat.find());
   const [draft, setDraft] = useState('');
   return { roomId, loading, lines, draft, setDraft };

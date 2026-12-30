@@ -1,5 +1,4 @@
-// The relative timestamps and the full date behind their hover text. formatDate was a global
-// Blaze helper until the list became a React component; its tests are the ones it always had.
+// The relative timestamps and the full date behind their hover text.
 import { describe, expect, it } from 'vitest';
 import { formatAge, formatDate, formatFullDate } from '../../client/helper/datehelper.ts';
 

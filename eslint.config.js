@@ -24,10 +24,9 @@ const meteorGlobals = {
   _: 'readonly',
 };
 
-// There is deliberately no `projectGlobals` list any more. Every app symbol is an
-// ES module export as of Milestone 2, so `no-undef` below is what keeps it that way —
-// a reintroduced implicit global is now a lint error rather than something that only
-// shows up as a runtime `ReferenceError` under module strict mode.
+// There is deliberately no `projectGlobals` list. Every app symbol is an ES module export, and
+// `no-undef` below is what keeps it that way — an implicit global is a lint error rather than
+// something that only shows up as a runtime `ReferenceError` under module strict mode.
 
 module.exports = [
   {
@@ -54,10 +53,10 @@ module.exports = [
       'no-undef': 'error',
       'no-var': 'error',
       'prefer-const': 'error',
-      // Stricter than the 'smart' option this replaced: `==` is an error everywhere except
-      // against `null`, where it is the intended "null or undefined" test. Every remaining
-      // `== null` in the tree is one of those; `'smart'` additionally tolerated literal and
-      // typeof comparisons, which nothing needs.
+      // Stricter than the 'smart' option: `==` is an error everywhere except against `null`,
+      // where it is the intended "null or undefined" test. Every remaining `== null` in the
+      // tree is one of those; `'smart'` would also allow literal and typeof comparisons, which
+      // nothing needs.
       eqeqeq: ['error', 'always', { null: 'ignore' }],
       'no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
     },
