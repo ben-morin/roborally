@@ -24,11 +24,14 @@ import './stylesheets/game.css';
 import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { RouterProvider } from 'react-router/dom';
+import { trackTheme } from './helper/trackTheme.ts';
 import { createAppRouter } from './views/router.tsx';
 
 // The one file nothing else imports: `collections/users.ts` exists only for its
 // load-time observe.
 import '../collections/users.ts';
+
+trackTheme();
 
 Meteor.subscribe('onlineUsers');
 

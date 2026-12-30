@@ -81,6 +81,7 @@ export const schemas = {
   updateProfile: { name: String, email: String, password: String },
   setRobotShape: { shape: String },
   setChatToastSeconds: { seconds: Number },
+  setAppearance: { appearance: String },
   selectCard: { gameId: String, card: Number, index: Number },
   deselectCard: { gameId: String, index: Number },
   deselectAllCards: gameIdOnly,

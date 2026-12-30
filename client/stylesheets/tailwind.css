@@ -13,6 +13,19 @@
 /* Element defaults. Preflight resets every element to nothing; these are the few the app
    sets for the whole document. */
 @layer base {
+  /* The dark look: other values for the same tokens, so no component knows about it. */
+  html[data-theme='dark'] {
+    color-scheme: dark;
+    --color-ground: #0b1218;
+    --color-ink: #e4ebf0;
+    --color-navy: #18242f;
+    --color-navy-deep: #101a23;
+    --color-teal: #5fb0a6;
+    --color-brand: #2f6fa8;
+    --color-muted: #9aa7b2;
+    /* The light look's red is too dark to see on this navy. */
+    --color-heart: #d8324a;
+  }
   /* The board's height follows its width, so a scrollbar that takes width as it comes could
      make the board shorter, go, and come back, forever. */
   html {
@@ -44,9 +57,8 @@
     overflow: hidden;
   }
   body {
-    /* The teal ground the panels sit on, and the white text on them. */
-    background-color: var(--color-teal);
-    color: #fff;
+    background-color: var(--color-ground);
+    color: var(--color-ink);
   }
   /* An iPhone shows the ground around the bar over its keyboard, where no element reaches. */
   html:has(.phone-sheet[open]) body {
@@ -292,6 +304,9 @@
    only where a utility named after it is used, and a variable read from a stylesheet it does
    not compile would resolve to nothing. */
 @theme static {
+  /* The page behind the panels, and the text on them. */
+  --color-ground: #70b9b0;
+  --color-ink: #fff;
   --color-navy: #2c3e50;
   --color-navy-deep: #233140;
   --color-teal: #70b9b0;

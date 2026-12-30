@@ -4,13 +4,18 @@
 // the tutorial link. The accounts menu is its own test.
 import '@testing-library/jest-dom/vitest';
 import { cleanup, screen, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Route, Routes } from 'react-router';
+import { setSubscriptionsLoading } from '../stubs/react-meteor-data.js';
+import { setAppearance } from '../../client/helper/trackTheme.ts';
 import { AppLayout } from '../../client/views/layout/AppLayout.tsx';
 import { loginAs, logout, resetFakeCollections } from '../setup.js';
 import { renderAt, resetRouter, setRoute } from '../helpers/router.tsx';
 
+vi.mock('../../client/helper/trackTheme.ts', () => ({ setAppearance: vi.fn() }));
+
 beforeEach(() => {
+  vi.mocked(setAppearance).mockClear();
   resetFakeCollections();
   resetRouter();
   Meteor.settings.public = {};
@@ -30,6 +35,32 @@ function renderLayout(path = '/') {
 }
 
 describe('AppLayout', () => {
+  describe('the look', () => {
+    afterEach(() => setSubscriptionsLoading(false));
+
+    it.each([
+      ['dark', 'dark'],
+      [undefined, 'auto'],
+    ])('with %s on the account, is %s', async (appearance, look) => {
+      await loginAs({ _id: 'ben', profile: { name: 'ben' }, appearance });
+      renderLayout();
+      expect(setAppearance).toHaveBeenCalledExactlyOnceWith(look);
+    });
+
+    it('stays as this browser has it until the account has answered', async () => {
+      await loginAs({ _id: 'ben', profile: { name: 'ben' } });
+      setSubscriptionsLoading(true);
+      renderLayout();
+      expect(setAppearance).not.toHaveBeenCalled();
+    });
+
+    it('is auto for a visitor', () => {
+      logout();
+      renderLayout();
+      expect(setAppearance).toHaveBeenCalledExactlyOnceWith('auto');
+    });
+  });
+
   describe('for a visitor', () => {
     it('shows the landing card instead of the routed page, with no Games or Ranking links', () => {
       renderLayout('/ranking');

@@ -339,3 +339,26 @@ describe('setChatToastSeconds', () => {
     expect(await stored('ann')).toEqual(ann);
   });
 });
+
+describe('setAppearance', () => {
+  const setLook = (appearance) => Meteor.callAsync('setAppearance', { appearance });
+
+  it('refuses an anonymous caller', async () => {
+    logout();
+    await expect(setLook('dark')).rejects.toMatchObject({ error: 401 });
+    expect(await stored('ben')).not.toHaveProperty('appearance');
+  });
+
+  it.each(['', 'Dark', 'blue', null])('refuses a look not on the list (%j)', async (appearance) => {
+    await expect(setLook(appearance)).rejects.toMatchObject({ error: 400 });
+    expect(await stored('ben')).not.toHaveProperty('appearance');
+  });
+
+  it.each(['auto', 'light', 'dark'])('stores %s, and changes nothing else', async (appearance) => {
+    const before = await stored('ben');
+    const ann = await stored('ann');
+    await setLook(appearance);
+    expect(await stored('ben')).toEqual({ ...before, appearance });
+    expect(await stored('ann')).toEqual(ann);
+  });
+});

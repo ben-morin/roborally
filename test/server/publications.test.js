@@ -54,12 +54,18 @@ describe('publication registration', () => {
 });
 
 describe('ownSettings', () => {
-  it("sends the reader's own setting alone, and nothing of anybody else", async () => {
+  it("sends the reader's own settings alone, and nothing of anybody else", async () => {
     await loginAs({ _id: 'ann', chatToastSeconds: 4 });
-    await loginAs({ _id: 'ben', profile: { name: 'ben' }, services: {}, chatToastSeconds: 2 });
+    await loginAs({
+      _id: 'ben',
+      profile: { name: 'ben' },
+      services: {},
+      chatToastSeconds: 2,
+      appearance: 'dark',
+    });
 
     expect((await runPublication('ownSettings')).fetch()).toEqual([
-      { _id: 'ben', chatToastSeconds: 2 },
+      { _id: 'ben', chatToastSeconds: 2, appearance: 'dark' },
     ]);
   });
 

@@ -1,8 +1,11 @@
 // The page: navbar, the routed content (or the landing card for a visitor), the footer and
 // the one dialog.
+import { useEffect } from 'react';
 import { NavLink, Outlet } from 'react-router';
 import { useSubscribe, useTracker } from 'meteor/react-meteor-data';
 import { AccountsMenu } from '../accounts/AccountsMenu.tsx';
+import { appearanceFor } from '../../../both/appearance.ts';
+import { setAppearance } from '../../helper/trackTheme.ts';
 import { useMediaQuery } from '../../helper/useMediaQuery.ts';
 import { useIsAdmin } from '../admin/useIsAdmin.ts';
 import { paths } from '../routes.ts';
@@ -149,7 +152,14 @@ export function AppLayout() {
   // One subscription for every <UserName> on the page; one each would be one per chat line.
   // Made at sign-in, so its readiness never covers a feed the server has not sent yet.
   const namesLoading = useSubscribe(signedIn ? 'userNames' : undefined);
-  useSubscribe(signedIn ? 'ownSettings' : undefined);
+  const settingsLoading = useSubscribe(signedIn ? 'ownSettings' : undefined);
+  const loggedOut = useTracker(() => Meteor.userId() == null);
+  const stored = useTracker(() => Meteor.user()?.appearance);
+  const settled = loggedOut || (signedIn && !settingsLoading());
+  // Until the account has answered, the look this browser last had stays.
+  useEffect(() => {
+    if (settled) setAppearance(appearanceFor(stored));
+  }, [settled, stored]);
   // No name is the route table's catch-all, whose page has a visitor's version of its own.
   const known = useRouteName() !== undefined;
 

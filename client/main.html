@@ -2,13 +2,28 @@
   <meta charset="utf-8" />
   <meta http-equiv="X-UA-Compatible" content="IE=edge" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <!-- Keeps Safari's Adaptive Dark Mode from recoloring the page. -->
+  <!-- "light only" keeps Safari's Adaptive Dark Mode from recoloring the page; the script below
+       writes "dark" here for the dark look. -->
   <meta name="color-scheme" content="light only" />
   <meta
     name="description"
     content="You are brilliant. You are powerful. You are sophisticated. You are BORED. The ultimate unofficial RoboRally board game fan site."
   />
   <title>RoboRally</title>
+  <!-- Dark or light before the first paint; client/helper/trackTheme.ts takes over from here. -->
+  <script>
+    (function () {
+      var chosen;
+      try {
+        chosen = localStorage.getItem('appearance');
+      } catch (e) {}
+      var dark =
+        chosen === 'dark' ||
+        (chosen !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      document.querySelector('meta[name="color-scheme"]').content = dark ? 'dark' : 'light only';
+    })();
+  </script>
   <!-- The .ico names its size so Chrome picks the SVG over it. -->
   <link rel="icon" href="/favicon.ico" sizes="32x32" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />

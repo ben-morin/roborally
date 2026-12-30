@@ -1,5 +1,6 @@
 import './config.ts';
 import { createMethod } from 'meteor/jam:method';
+import { isAppearance } from '../appearance.ts';
 import { buildHighscoresAsync } from '../gamestate.ts';
 import { isChatToastSeconds } from '../chatToasts.ts';
 import { checkNameAsync, getUsername, isAdminUser, isAllowedEmail } from '../permissions.ts';
@@ -12,7 +13,7 @@ import { Highscores } from '../../collections/highscores.ts';
 // exists — `isEmailAvailable` from the "forgot password" panel, `resendVerificationEmail`
 // from the unverified-email one — so jam:method's built-in logged-in check has to be
 // switched off for them. `updateProfile` is the signed-in user's own Edit profile, and
-// `setRobotShape` and `setChatToastSeconds` the two preferences kept beside it.
+// `setRobotShape`, `setChatToastSeconds` and `setAppearance` the preferences kept beside it.
 //
 // None may ever run on the client: they read `process.env` or call server-only `Accounts`
 // APIs. The global `serverOnly: true` in ./config.ts is what keeps them off it — no client
@@ -183,5 +184,15 @@ export const setChatToastSeconds = createMethod({
     if (!isChatToastSeconds(seconds)) throw new Meteor.Error(400, 'Unknown chat pop-up time.');
     // `open: false` from ./config.ts, so the logged-in check has already run and there is a user.
     await Meteor.users.updateAsync(this.userId!, { $set: { chatToastSeconds: seconds } });
+  },
+});
+
+export const setAppearance = createMethod({
+  name: 'setAppearance',
+  validate: checkArgsWith(schemas.setAppearance),
+  async run({ appearance }: Doc<typeof schemas.setAppearance>) {
+    if (!isAppearance(appearance)) throw new Meteor.Error(400, 'Unknown appearance.');
+    // `open: false` from ./config.ts, so the logged-in check has already run and there is a user.
+    await Meteor.users.updateAsync(this.userId!, { $set: { appearance } });
   },
 });

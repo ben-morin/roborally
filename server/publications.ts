@@ -85,7 +85,10 @@ Meteor.publish('userNames', function () {
 // `emails` and `username` by itself, and no other field.
 Meteor.publish('ownSettings', function () {
   if (!this.userId) return this.ready();
-  return Meteor.users.find({ _id: this.userId }, { fields: { chatToastSeconds: 1 } });
+  return Meteor.users.find(
+    { _id: this.userId },
+    { fields: { chatToastSeconds: 1, appearance: 1 } }
+  );
 });
 
 // Every account, for the admin user manager. Same rule as `onlineUsers`: the projection is

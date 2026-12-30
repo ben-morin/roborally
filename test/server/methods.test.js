@@ -77,6 +77,7 @@ describe('method registration', () => {
       'selectCard',
       'selectRespawnDirection',
       'selectRespawnPosition',
+      'setAppearance',
       'setChatToastSeconds',
       'setGameRobotShape',
       'setJoinRequests',

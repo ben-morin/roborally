@@ -268,9 +268,17 @@
       left: 37%;
       width: 160px;
       height: 215px;
-      background: rgba(44, 62, 80, 0.8);
+      background: color-mix(in srgb, var(--color-navy) 80%, transparent);
       text-align: center;
     }
+  }
+
+  /* A shade over each tile and its items, under the robots. */
+  html[data-theme='dark'] :is(#board, .board-thumbnail) .tile::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: rgb(0 0 0 / 0.18);
   }
 
   .selected-board .board-thumbnail {

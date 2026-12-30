@@ -10,6 +10,10 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';
 import { currentToast, hideToast } from '../../client/helper/toast.ts';
+import {
+  previewAppearance,
+  setAppearance as keepAppearance,
+} from '../../client/helper/trackTheme.ts';
 import { AccountsMenu } from '../../client/views/accounts/AccountsMenu.tsx';
 import {
   changePassword,
@@ -22,6 +26,7 @@ import {
   resendVerificationEmail,
   resetPassword,
   resetToken,
+  setAppearance,
   setChatToastSeconds,
   setRobotShape,
   updateProfile,
@@ -42,11 +47,17 @@ vi.mock('../../client/views/accounts/accountsApi.ts', () => ({
   resetPassword: vi.fn(),
   changePassword: vi.fn(),
   updateProfile: vi.fn(),
+  setAppearance: vi.fn(),
   setChatToastSeconds: vi.fn(),
   setRobotShape: vi.fn(),
   verifyEmail: vi.fn(),
   resetToken: { get: vi.fn(() => null), set: vi.fn() },
   notice: { get: vi.fn(() => null), set: vi.fn() },
+}));
+
+vi.mock('../../client/helper/trackTheme.ts', () => ({
+  previewAppearance: vi.fn(),
+  setAppearance: vi.fn(),
 }));
 
 const EMAIL = 'ben@example.com';
@@ -971,5 +982,99 @@ describe('AccountsMenu edit profile, chat pop-ups', () => {
     await save();
     expect(await screen.findByRole('alert')).toHaveTextContent('No.');
     expect(within(group()).getByRole('radio', { checked: true })).toHaveTextContent('2s');
+  });
+});
+
+describe('AccountsMenu edit profile, appearance', () => {
+  async function profileForm(appearance?: string) {
+    await loginAs({
+      profile: { name: 'ben' },
+      emails: [{ address: 'ben@example.com', verified: true }],
+      appearance,
+    });
+    render(<AccountsMenu />);
+    await userEvent.click(screen.getByRole('link', { name: 'ben' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Edit profile' }));
+  }
+  const group = () => screen.getByRole('radiogroup', { name: 'Appearance' });
+  const save = () => userEvent.click(screen.getByRole('button', { name: 'Save profile' }));
+
+  it.each([
+    [undefined, 'Auto'],
+    ['blue', 'Auto'],
+    ['light', 'Light'],
+    ['dark', 'Dark'],
+  ])('with %s stored, checks %s', async (stored, label) => {
+    await profileForm(stored);
+    expect(
+      within(group())
+        .getAllByRole('radio')
+        .map((r) => r.textContent)
+    ).toEqual(['Auto', 'Light', 'Dark']);
+    expect(within(group()).getByRole('radio', { checked: true })).toHaveTextContent(label);
+  });
+
+  it('saves a new look alone', async () => {
+    await profileForm();
+    await userEvent.click(within(group()).getByRole('radio', { name: 'Dark' }));
+    await save();
+
+    await expectSavedToast();
+    expect(setAppearance).toHaveBeenCalledWith({ appearance: 'dark' });
+    expect(setChatToastSeconds).not.toHaveBeenCalled();
+    expect(updateProfile).not.toHaveBeenCalled();
+  });
+
+  const pick = (name: string) => userEvent.click(within(group()).getByRole('radio', { name }));
+
+  it('shows a pick at once, and sends nothing before Save', async () => {
+    await profileForm('light');
+    await pick('Dark');
+    expect(previewAppearance).toHaveBeenLastCalledWith('dark');
+    await pick('Auto');
+    expect(previewAppearance).toHaveBeenLastCalledWith('auto');
+    expect(setAppearance).not.toHaveBeenCalled();
+    expect(keepAppearance).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['Cancel', () => userEvent.click(screen.getByRole('button', { name: 'Cancel' }))],
+    ['Escape', () => userEvent.keyboard('{Escape}')],
+    ['a click outside', () => userEvent.click(document.body)],
+  ])('drops the pick on %s', async (_, leave) => {
+    await profileForm('light');
+    await pick('Dark');
+    await leave();
+    expect(screen.queryByRole('radiogroup', { name: 'Appearance' })).toBeNull();
+    expect(previewAppearance).toHaveBeenLastCalledWith(null);
+    expect(keepAppearance).not.toHaveBeenCalled();
+  });
+
+  it('keeps the saved look before the preview ends', async () => {
+    await profileForm('light');
+    await pick('Dark');
+    await save();
+    await expectSavedToast();
+    expect(keepAppearance).toHaveBeenCalledExactlyOnceWith('dark');
+    expect(previewAppearance).toHaveBeenLastCalledWith(null);
+    const [kept] = vi.mocked(keepAppearance).mock.invocationCallOrder;
+    expect(kept).toBeLessThan(vi.mocked(previewAppearance).mock.invocationCallOrder.at(-1)!);
+  });
+
+  it('keeps showing the pick, unsaved, when the server refuses it', async () => {
+    vi.mocked(setAppearance).mockRejectedValueOnce(new Meteor.Error(400, 'No.'));
+    await profileForm('light');
+    await pick('Dark');
+    await save();
+    expect(await screen.findByRole('alert')).toHaveTextContent('No.');
+    expect(previewAppearance).toHaveBeenLastCalledWith('dark');
+    expect(keepAppearance).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing for the look it has', async () => {
+    await profileForm('dark');
+    await save();
+    await expectSavedToast();
+    expect(setAppearance).not.toHaveBeenCalled();
   });
 });

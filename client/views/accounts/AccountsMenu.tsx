@@ -17,6 +17,8 @@ import {
 } from '../../lib/accounts.ts';
 import type { Panel, PanelAction } from '../../lib/accounts.ts';
 import { showToast } from '../../helper/toast.ts';
+import { previewAppearance, setAppearance as keepAppearance } from '../../helper/trackTheme.ts';
+import { APPEARANCES, appearanceFor } from '../../../both/appearance.ts';
 import { CHAT_TOAST_CHOICES, chatToastSecondsFor } from '../../../both/chatToasts.ts';
 import { NAME_MAX } from '../../../both/displayName.ts';
 import { getUsername } from '../../../both/permissions.ts';
@@ -35,6 +37,7 @@ import {
   resendVerificationEmail,
   resetPassword,
   resetToken,
+  setAppearance,
   setChatToastSeconds,
   setRobotShape,
   updateProfile,
@@ -59,6 +62,9 @@ const TOAST_TRACK = 'grid w-full grid-cols-4 gap-1 rounded-full bg-raised p-1';
 const TOAST_RADIOS = CHAT_TOAST_CHOICES.map((seconds) => ({
   label: seconds === 0 ? 'Off' : `${seconds}s`,
 }));
+const LOOK_TRACK = 'grid w-full grid-cols-3 gap-1 rounded-full bg-raised p-1';
+const LOOK_NAMES = { auto: 'Auto', light: 'Light', dark: 'Dark' };
+const LOOK_RADIOS = APPEARANCES.map((appearance) => ({ label: LOOK_NAMES[appearance] }));
 const VERSION = 'mt-3 mb-0 text-center text-xs text-muted';
 const BTN =
   'inline-flex h-9 w-full cursor-pointer items-center justify-center rounded-control px-3 text-sm font-semibold';
@@ -284,8 +290,8 @@ function SignInPanel({ panel, dispatch }: PanelProps) {
   );
 }
 
-// Edit profile: the Change password form's shape, with the username, the email, the robot and
-// the chat pop-ups. The password field appears only while the email differs from the stored one, since
+// Edit profile: the Change password form's shape, with the username, the email, the robot, the
+// chat pop-ups and the dark or light look. The password field appears only while the email differs from the stored one, since
 // only a new address needs it. The server checks everything again; this only spares a round
 // trip.
 function EditProfileForm({ panel, dispatch }: PanelProps) {
@@ -306,6 +312,14 @@ function EditProfileForm({ panel, dispatch }: PanelProps) {
   const savedSeconds = chatToastSecondsFor(user?.chatToastSeconds);
   const [seconds, setSeconds] = useState(savedSeconds);
   const secondsLabelId = useId();
+  const savedLook = appearanceFor(user?.appearance);
+  const [look, setLook] = useState(savedLook);
+  const lookLabelId = useId();
+  // The cleanup is what brings the old look back, however the form goes away.
+  useEffect(() => {
+    previewAppearance(look);
+    return () => previewAppearance(null);
+  }, [look]);
   const nameChanged = username.trim() !== storedName;
   const emailChanged = email.trim().toLowerCase() !== storedEmail.toLowerCase();
 
@@ -327,6 +341,11 @@ function EditProfileForm({ panel, dispatch }: PanelProps) {
           : { verificationSent: false };
       if (shape !== savedShape) await setRobotShape({ shape });
       if (seconds !== savedSeconds) await setChatToastSeconds({ seconds });
+      if (look !== savedLook) {
+        await setAppearance({ appearance: look });
+        // Before the form closes, or the old look could show until the account's answer is read.
+        keepAppearance(look);
+      }
       if (!verificationSent) {
         dispatch({ type: 'close' });
         showToast('Profile saved');
@@ -396,8 +415,7 @@ function EditProfileForm({ panel, dispatch }: PanelProps) {
         </span>
         <RobotShapeGroup labelledBy={shapeLabelId} checked={shape} onChoose={setShape} />
       </div>
-      {/* mb-1 and the button's mt-3 put Save profile 16px under the group. */}
-      <div className="mb-1" title="How long a new message shows in a game.">
+      <div className="mb-4" title="How long a new message shows in a game.">
         <span id={secondsLabelId} className={LABEL}>
           Chat pop-ups
         </span>
@@ -407,6 +425,19 @@ function EditProfileForm({ panel, dispatch }: PanelProps) {
           choices={TOAST_RADIOS}
           checked={CHAT_TOAST_CHOICES.indexOf(seconds)}
           onChoose={(index) => setSeconds(CHAT_TOAST_CHOICES[index])}
+        />
+      </div>
+      {/* mb-1 and the button's mt-3 put Save profile 16px under the group. */}
+      <div className="mb-1" title="Auto follows your phone or computer.">
+        <span id={lookLabelId} className={LABEL}>
+          Appearance
+        </span>
+        <RadioGroup
+          labelledBy={lookLabelId}
+          className={LOOK_TRACK}
+          choices={LOOK_RADIOS}
+          checked={APPEARANCES.indexOf(look)}
+          onChoose={(index) => setLook(APPEARANCES[index])}
         />
       </div>
       <Messages panel={panel} />

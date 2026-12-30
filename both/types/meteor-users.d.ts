@@ -12,6 +12,8 @@ declare namespace Meteor {
     // How long a new chat line shows, a CHAT_TOAST_CHOICES value; absent is the default. Not in
     // `profile`: only the `ownSettings` publication sends it, and Meteor merges per top-level field.
     chatToastSeconds?: number;
+    // The dark or light look, an APPEARANCES value; absent is the default. Sent as the one above.
+    appearance?: string;
     // Presence, written by mizzao:user-status. Of `lastLogin`, only the date ever leaves the
     // server, and only to an admin.
     status?: {

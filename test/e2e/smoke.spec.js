@@ -75,6 +75,15 @@ test('a new player signs up, creates a game and plays a register', async ({ page
     await expect(page.locator('#login-buttons a')).toHaveCSS('height', '40px');
   });
 
+  await test.step('the page follows the device into the dark look and back', async () => {
+    const body = page.locator('body');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await expect(body).toHaveCSS('background-color', 'rgb(11, 18, 24)');
+    await expect(page.locator('.panel').first()).toHaveCSS('background-color', 'rgb(24, 36, 47)');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await expect(body).toHaveCSS('background-color', 'rgb(112, 185, 176)');
+  });
+
   await test.step('sign up', async () => {
     await page.locator('#login-sign-in-link').click();
     await page.locator('#signup-link').click();
