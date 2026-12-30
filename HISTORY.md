@@ -14,6 +14,10 @@ many hands. This page is the short version of how it got here.
 Marcel Panse made the first commit on October 17, 2014. The first version was Blaze templates written in Jade,
 with JavaScript and CoffeeScript for the game.
 
+In February 2015 xithan created the first full set of robots, plain arrows in eight colors for eight players:
+
+<img src=".github/history/robots-2015.png" width="620" alt="Eight flat arrows, each in its own color">
+
 - **2014** — accounts, a game list and chat, then the first board, cards dealt from a deck, walls and conveyor
   belts, robots that respawn, and CSS animations.
 - **January 2015** — checkpoints, and the `v1.0-beta.1` tag.
@@ -27,9 +31,14 @@ Stephan van Eijkelenburg (card images and line of sight) and Zinal001 also contr
 
 ## 2017–2021: the forks, and Meteor 2
 
-For five years the game was kept alive in personal forks. Greg Bahns moved it to Meteor 1.4 in 2017, dev-sevence,
-JR O'Grady and tora_kaji fixed crashes in 2019 and 2020, and Kyrylo Shegeda moved it to Meteor 1.10. In April 2020
+For five years the game was kept alive in personal forks. Greg Bahns moved it to Meteor 1.4 in 2017, dev-sevence
+and JR O'Grady (tora_kaji) fixed crashes in 2019 and 2020, and Kyrylo Shegeda moved it to Meteor 1.10. In April 2020
 Thomas Hlina (blinkingnoise) started the fork that brought that work together.
+
+Henri Wahl's teardrop robots replaced the arrows in December 2020. The small line at the nose, which shows the
+direction, came a few weeks later:
+
+<img src=".github/history/robots-2021.png" width="620" alt="Eight teardrop robots, each with a round blue lens and a line at the nose">
 
 - **Tracking and social media removed** — analytics, Facebook login and the share buttons are gone.
 - **Docker** — mooomooo added the first image and compose file in August 2020.
@@ -48,6 +57,11 @@ September 27, 2021.
 Meteor 3 replaced the way server code waits for the database, so the update touched nearly all of the game logic. It
 started in a new repository on March 30, 2026, to avoid confusion with the earlier versions. The plan was a
 port with the game mostly unchanged. It grew well past that.
+
+The teardrops stayed until December 2026, when the robots were redrawn in four shapes. From the top: Plow, Dart, Drop
+and Rover. Dart comes from the 2015 arrow, and Drop from the 2020 teardrop:
+
+<img src=".github/history/robots-2026.png" width="620" alt="Four rows of eight worn metal robots: Plow, Dart, Drop and Rover">
 
 ### spring: the port
 

@@ -4,6 +4,8 @@ Browser-based [RoboRally](https://en.wikipedia.org/wiki/RoboRally) board game im
 The UI is React with Tailwind CSS, and the components, game models, game logic and server methods are
 TypeScript. The app is written as ES modules throughout and compiled with Meteor's modern build stack — Rspack for bundling, SWC for transpilation and minification, PostCSS for Tailwind.
 
+![A game in progress: four robots on the board, with a hand of program cards on the right](https://raw.githubusercontent.com/ben-morin/roborally/main/.github/screenshot.png)
+
 ## port
 
 This project is a Meteor 3 port of the [blinkingnoise/roborally](https://github.com/blinkingnoise/roborally) Meteor 2 fork of the original
