@@ -99,11 +99,12 @@ describe('weekBars', () => {
     expect(weekBars(weeks(1, 200)).map((week) => week.height)).toEqual([2, 49]);
   });
 
-  it('numbers the busiest week, the latest of a tie, and the current one', () => {
+  it('numbers the current week, and the busiest, the latest of a tie, unless they are neighbors', () => {
     const numbered = (...games) => weekBars(weeks(...games)).map((week) => week.numbered);
 
-    expect(numbered(4, 14, 11)).toEqual([false, true, true]);
-    expect(numbered(9, 9, 2)).toEqual([false, true, true]);
+    expect(numbered(4, 14, 3, 11)).toEqual([false, true, false, true]);
+    expect(numbered(9, 9, 1, 2)).toEqual([false, true, false, true]);
+    expect(numbered(4, 14, 11)).toEqual([false, false, true]);
     expect(numbered(2, 4, 9)).toEqual([false, false, true]);
     expect(numbered(0, 0, 0)).toEqual([false, false, true]);
   });

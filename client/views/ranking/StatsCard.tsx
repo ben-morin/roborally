@@ -56,7 +56,8 @@ const RECORD_NO_DATA = 'shrink-0 text-sm leading-[1.4] whitespace-nowrap text-wh
 
 const CHART = 'rounded-control bg-raised p-3';
 const BARS = 'flex h-[66px] items-end gap-1.5';
-const WEEK = 'flex h-full flex-1 flex-col items-center justify-end gap-[3px]';
+// `min-w-0`, or a number wider than its bar makes that bar wider than the others.
+const WEEK = 'flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-[3px]';
 const WEEK_NUMBER = 'text-xs leading-none text-white/85';
 const WEEK_BAR = 'w-full max-w-6 rounded-t-[4px] bg-teal';
 const AXIS = 'mt-1.5 flex justify-between border-t border-line pt-1.5 text-xs text-white/70';

@@ -59,7 +59,7 @@ export interface WeekBar extends Week {
   label: string;
   /** In pixels. */
   height: number;
-  /** Whether the number stands over the bar: the busiest week and the current one. */
+  /** Whether the number stands over the bar: the current week and, unless next to it, the busiest. */
   numbered: boolean;
 }
 
@@ -71,12 +71,14 @@ export function weekBars(weeks: readonly Week[]): WeekBar[] {
   const highest = Math.max(0, ...weeks.map((week) => week.games));
   // The latest of a tie.
   const busiest = highest > 0 ? weeks.findLastIndex((week) => week.games === highest) : -1;
+  const current = weeks.length - 1;
   return weeks.map((week, index) => ({
     ...week,
     label: day.format(week.start),
     height:
       week.games > 0 ? Math.max(SHORTEST_BAR, Math.round((week.games / highest) * TALLEST_BAR)) : 0,
-    numbered: index === busiest || index === weeks.length - 1,
+    // Two numbers side by side would overlap in a narrow card.
+    numbered: index === current || (index === busiest && index !== current - 1),
   }));
 }
 

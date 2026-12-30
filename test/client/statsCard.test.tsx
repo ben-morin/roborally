@@ -12,7 +12,7 @@ import { resetFakeCollections } from '../setup.js';
 import { resetSubscriptions, subscriptions_ } from '../stubs/react-meteor-data.js';
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
-const GAMES = [4, 6, 5, 8, 7, 9, 6, 10, 12, 9, 14, 11];
+const GAMES = [4, 6, 5, 8, 7, 9, 6, 10, 12, 14, 9, 11];
 
 const FULL: StatsDoc = {
   _id: STATS_ID,
