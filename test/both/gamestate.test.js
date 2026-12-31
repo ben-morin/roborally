@@ -76,7 +76,7 @@ describe('nextGamePhaseAsync: IDLE -> DEAL', () => {
     expect(cardsDoc.chosenCards).toEqual([-1, -1, -1, -1, -1]); // old selection discarded
   });
 
-  it('circuit_breaker at 3+ damage powers the robot fully OFF for the turn being dealt, announcing the trigger and the discard in chat', async () => {
+  it('circuit_breaker at 3+ damage powers the robot fully OFF for the turn being dealt, says so in chat, and stays with the robot', async () => {
     stubBoard();
     const game = await insertGame({ gamePhase: GameState.PHASE.IDLE });
     const player = await insertPlayer(game._id, {
@@ -100,19 +100,45 @@ describe('nextGamePhaseAsync: IDLE -> DEAL', () => {
     expect(playerDoc.powerState).toBe(GameLogic.OFF);
     expect(playerDoc.submitted).toBe(true);
     expect(playerDoc.damage).toBe(0);
-    expect(playerDoc.optionCards.circuit_breaker).toBeUndefined();
+    expect(playerDoc.optionCards).toEqual({ circuit_breaker: true });
     const deckDoc = await Decks.findOneAsync({ gameId: game._id });
-    expect(deckDoc.discardedOptionCards).toContain('circuit_breaker');
-    // All three facts land in the same deal pass, far too fast to follow from the UI,
+    expect(deckDoc.discardedOptionCards).toEqual([]);
+    // Both facts land in the same deal pass, far too fast to follow from the UI,
     // so each must leave a chat line.
     const messages = (await Chat.find({ gameId: game._id }).fetchAsync()).map((c) => c.message);
     expect(messages).toContain('bot powers down — Circuit Breaker triggered at 30%+ damage');
-    expect(messages).toContain('bot discarded option card Circuit Breaker');
     expect(messages).toContain('bot is powered down this turn');
   });
 
+  it('circuit_breaker adds nothing to a power down the player announced', async () => {
+    stubBoard();
+    const game = await insertGame({ gamePhase: GameState.PHASE.IDLE });
+    const player = await insertPlayer(game._id, {
+      damage: 3,
+      powerState: GameLogic.DOWN,
+      optionCards: { circuit_breaker: true },
+    });
+    await insertCards(player._id, game._id);
+    await insertDeck(game._id, { cards: [1, 2, 3], optionCards: [], discardedOptionCards: [] });
+    guardRecursion('nextGamePhaseAsync');
+
+    const p = GameState.nextGamePhaseAsync(game._id);
+    await vi.runAllTimersAsync();
+    await p;
+
+    // OFF, not DOWN: one turn, not a second one after it.
+    expect(await Players.findOneAsync(player._id)).toMatchObject({
+      powerState: GameLogic.OFF,
+      submitted: true,
+      damage: 0,
+      optionCards: { circuit_breaker: true },
+    });
+    const messages = (await Chat.find({ gameId: game._id }).fetchAsync()).map((c) => c.message);
+    expect(messages).toEqual(['bot is powered down this turn']);
+  });
+
   // Staying down leaves `optionalInstantPowerDown` set, which would offer the choice again and
-  // let the robot power up with its damage, the card spent for nothing.
+  // let the robot power up with its damage.
   it('circuit_breaker powers down a robot that chose to stay down last turn', async () => {
     stubBoard();
     const game = await insertGame({ gamePhase: GameState.PHASE.IDLE });

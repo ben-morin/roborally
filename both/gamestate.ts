@@ -196,13 +196,14 @@ async function playDealPhase(game: Game) {
     player.playedCardsCnt = 0;
     player.submitted = false;
     if (player.hasOptionCard('circuit_breaker') && player.damage >= 3) {
+      // Say why in chat, unless the player announced this power down: the trigger and the
+      // power-down land in the same deal pass, far too fast to follow from the UI alone.
+      if (player.powerState !== GameLogic.DOWN) {
+        await player.chatAsync('powers down — Circuit Breaker triggered at 30%+ damage');
+      }
       player.powerState = GameLogic.DOWN;
       // Still set on a robot that stayed down last turn, and it would make this one a choice too.
       player.optionalInstantPowerDown = false;
-      // Say why in chat: the trigger, the power-down and the discard all land in the
-      // same deal pass, far too fast to follow from the UI alone.
-      await player.chatAsync('powers down — Circuit Breaker triggered at 30%+ damage');
-      await player.discardOptionCardAsync('circuit_breaker');
     }
 
     if (player.powerState === GameLogic.OFF) {

@@ -297,8 +297,8 @@ export class Player {
     const discarded = deckDoc.discardedOptionCards;
     discarded.push(name);
     await Decks.updateAsync({ gameId }, { $set: { discardedOptionCards: discarded } });
-    // Announce the discard for the same reason as the draw: both circuit_breaker
-    // (deal phase) and ablative_coat (mid-laser-fire) discard with no visual cue.
+    // Announce the discard for the same reason as the draw: ablative_coat discards
+    // mid-laser-fire with no visual cue.
     await this.chatAsync(`discarded option card ${CardLogic.getOptionTitle(name)}`);
   }
 }
