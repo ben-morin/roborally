@@ -29,6 +29,13 @@ function describe(type: string | undefined) {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+/** The chip on a register that damage locked. */
+function DamageToken() {
+  return (
+    <img className="locked" src="/pieces/damage-token.svg" width="50%" alt="" draggable={false} />
+  );
+}
+
 export function Card({ card, selected = false, timeLeft = 0, onClick }: CardProps) {
   const register = card.slot === undefined ? '' : `Register ${card.slot + 1}, `;
   const interactive = onClick
@@ -56,7 +63,14 @@ export function Card({ card, selected = false, timeLeft = 0, onClick }: CardProp
     );
   }
   if (card.type === 'covered') {
-    return <div className="gamecard covered" aria-label={`${register}face down`} />;
+    return (
+      <div
+        className={`gamecard covered${card.locked ? ' locked' : ''}`}
+        aria-label={`${register}face down${card.locked ? ', locked' : ''}`}
+      >
+        {card.locked && <DamageToken />}
+      </div>
+    );
   }
   if (card.type === 'dmg') {
     return <div className="gamecard damage" aria-label="Lost to damage" />;
@@ -84,15 +98,7 @@ export function Card({ card, selected = false, timeLeft = 0, onClick }: CardProp
           <span className="priority">{card.priority}</span>
         </div>
       )}
-      {card.locked && (
-        <img
-          className="locked"
-          src="/pieces/damage-token.svg"
-          width="50%"
-          alt=""
-          draggable={false}
-        />
-      )}
+      {card.locked && <DamageToken />}
     </div>
   );
 }

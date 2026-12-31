@@ -110,6 +110,25 @@ describe('PlayerStatus', () => {
     expect(cards[4].querySelector('img.locked')).toBeInTheDocument();
   });
 
+  it('marks the locked cards that are still face down', async () => {
+    // Damage 7 locks the last three; the third is revealed.
+    const { container } = await renderRow({
+      damage: 7,
+      cards: [TURN_RIGHT, TURN_RIGHT, TURN_RIGHT, C, C],
+    });
+
+    const cards = [...container.querySelectorAll('.smallhand .gamecard')];
+    expect(cards.map((card) => card.querySelector('img.locked') !== null)).toEqual([
+      false,
+      false,
+      true,
+      true,
+      true,
+    ]);
+    expect(cards[4]).toHaveClass('covered', 'locked');
+    expect(screen.getAllByLabelText('face down, locked')).toHaveLength(2);
+  });
+
   it('points at the next checkpoint, then the finish, then the trophy', async () => {
     const early = await renderRow({ visited_checkpoints: 1 });
     expect(screen.getByText('next')).toBeInTheDocument();

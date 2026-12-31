@@ -91,6 +91,13 @@ describe('locked slots', () => {
     expect(ui[0].class).toBe('played');
   });
 
+  it('locks a face-down card too, but not an empty slot', () => {
+    const { COVERED, EMPTY } = CardLogic;
+    const ui = addUIData([U_TURN, COVERED, COVERED, COVERED, EMPTY], false, 3, false, DECK_8);
+
+    expect(ui.map((c) => Boolean(c.locked))).toEqual([false, false, true, true, false]);
+  });
+
   it('locks nothing when the damage count is zero or false', () => {
     for (const locked of [0, false]) {
       const ui = addUIData(register, false, locked, false, DECK_8);

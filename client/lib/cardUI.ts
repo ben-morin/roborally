@@ -34,6 +34,7 @@ export function addUIData(
     if (selectable) {
       cardProp.slot = i;
     }
+    const isLocked = locked !== false && i >= GameLogic.CARD_SLOTS - locked;
     switch (card) {
       case CardLogic.RANDOM:
         cardProp.type = 'random';
@@ -43,6 +44,7 @@ export function addUIData(
         break;
       case CardLogic.COVERED:
         cardProp.type = 'covered';
+        if (isLocked) cardProp.locked = true;
         break;
       case CardLogic.EMPTY:
         cardProp.type = 'empty';
@@ -53,7 +55,7 @@ export function addUIData(
           if (ct) {
             cardProp.class = available ? 'available' : 'played';
             cardProp.priority = CardLogic.priority(card);
-            if (locked && i >= GameLogic.CARD_SLOTS - locked) {
+            if (isLocked) {
               cardProp.class += ' locked';
               cardProp.locked = true;
             }
