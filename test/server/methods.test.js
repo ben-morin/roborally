@@ -1863,6 +1863,23 @@ describe('startGame', () => {
         expect(await messages(gameId)).toEqual(['gus asked to join']);
       });
 
+      it('leaves no cards behind when the deal takes the seat before they are written', async () => {
+        const insertCards = Cards.insertAsync.bind(Cards);
+        vi.spyOn(Cards, 'insertAsync').mockImplementationOnce(async (doc) => {
+          const [game, seat] = [
+            await Games.findOneAsync(doc.gameId),
+            await Players.findOneAsync(doc.playerId),
+          ];
+          expect(await GameState.lateJoinToRequestAsync(game, seat)).toBe('asked');
+          return insertCards(doc);
+        });
+        const { gameId, join } = await joinAcrossStart({});
+        await join;
+
+        expect(await Cards.find({ gameId }).countAsync()).toBe(0);
+        expect(await messages(gameId)).toEqual(['gus asked to join']);
+      });
+
       it('tells the player when join requests are off', async () => {
         const { gameId, join } = await joinAcrossStart({ joinRequestsClosed: true });
 

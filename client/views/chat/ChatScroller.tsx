@@ -17,7 +17,7 @@ export interface ChatScrollerProps {
   className?: string;
   // The list's height can change under the reader.
   resizes?: boolean;
-  // False while the caller hides it: it then goes to each new line and loads no older ones.
+  // False while the caller hides it: it then goes to each new line, and loads no older ones.
   shown?: boolean;
   // Which lines the caller leaves in: a switch of it is no new line, and goes to the end.
   filter?: boolean;
@@ -60,7 +60,7 @@ export function ChatScroller({
     const isNew = before.last !== last;
     const toEnd =
       !landed.current ||
-      !shown ||
+      (!shown && isNew) ||
       place.current.following ||
       before.filter !== filter ||
       (isNew && ownNewest);
@@ -81,6 +81,9 @@ export function ChatScroller({
     const printer = scroller.current;
     // No height: a hidden list, whose place says nothing.
     if (!shown || loading || !printer?.clientHeight || printer.scrollTop > NEAR_TOP) return;
+    // On its way to the end, as when a phone's chat has just opened: nobody scrolled up here.
+    const overflow = printer.scrollHeight - printer.clientHeight;
+    if (place.current.following && overflow > NEAR_TOP) return;
     loadOlder?.();
   }
 

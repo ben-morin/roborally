@@ -19,6 +19,7 @@ import type { Panel, PanelAction } from '../../lib/accounts.ts';
 import { showToast } from '../../helper/toast.ts';
 import { previewAppearance, setAppearance as keepAppearance } from '../../helper/trackTheme.ts';
 import { APPEARANCES, appearanceFor } from '../../../both/appearance.ts';
+import type { Appearance } from '../../../both/appearance.ts';
 import { CHAT_TOAST_CHOICES, chatToastSecondsFor } from '../../../both/chatToasts.ts';
 import { NAME_MAX } from '../../../both/displayName.ts';
 import { getUsername } from '../../../both/permissions.ts';
@@ -307,13 +308,15 @@ function EditProfileForm({ panel, dispatch }: PanelProps) {
   const [seconds, setSeconds] = useState(savedSeconds);
   const secondsLabelId = useId();
   const savedLook = appearanceFor(user?.appearance);
-  const [look, setLook] = useState(savedLook);
+  // The user's own pick alone: the account's can change under the open form, by its feed's first
+  // answer or on another device, and a save must not put the old one back.
+  const [pick, setPick] = useState<Appearance | null>(null);
   const lookLabelId = useId();
   // The cleanup is what brings the old look back, however the form goes away.
   useEffect(() => {
-    previewAppearance(look);
+    previewAppearance(pick);
     return () => previewAppearance(null);
-  }, [look]);
+  }, [pick]);
   const nameChanged = username.trim() !== storedName;
 
   const save = async () => {
@@ -331,10 +334,10 @@ function EditProfileForm({ panel, dispatch }: PanelProps) {
       }
       if (shape !== savedShape) await setRobotShape({ shape });
       if (seconds !== savedSeconds) await setChatToastSeconds({ seconds });
-      if (look !== savedLook) {
-        await setAppearance({ appearance: look });
+      if (pick && pick !== savedLook) {
+        await setAppearance({ appearance: pick });
         // Before the form closes, or the old look could show until the account's answer is read.
-        keepAppearance(look);
+        keepAppearance(pick);
       }
       dispatch({ type: 'close' });
       showToast('Profile saved');
@@ -392,8 +395,8 @@ function EditProfileForm({ panel, dispatch }: PanelProps) {
           labelledBy={lookLabelId}
           className={LOOK_TRACK}
           choices={LOOK_RADIOS}
-          checked={APPEARANCES.indexOf(look)}
-          onChoose={(index) => setLook(APPEARANCES[index])}
+          checked={APPEARANCES.indexOf(pick ?? savedLook)}
+          onChoose={(index) => setPick(APPEARANCES[index])}
         />
       </div>
       <Messages panel={panel} />

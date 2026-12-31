@@ -52,8 +52,8 @@ const INPUT =
 const PRIMARY =
   'mt-4 inline-flex h-10 w-full cursor-pointer items-center justify-center rounded-control border-0 bg-brand px-4 text-sm font-semibold text-white hover:bg-[color-mix(in_srgb,var(--color-brand)_88%,white)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal';
 const CHAT_LINES = 25;
-// About ten one-row lines.
-const CHAT_HEIGHT = 'h-[276px] overscroll-contain';
+// About ten one-row lines. No `overscroll-contain`: at its end, the panel around it scrolls on.
+const CHAT_HEIGHT = 'h-[276px]';
 const DANGER =
   'inline-flex h-10 w-full cursor-pointer items-center justify-center rounded-control border-0 bg-danger px-4 text-sm font-semibold text-white hover:bg-[color-mix(in_srgb,var(--color-danger)_88%,white)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal';
 

@@ -1,7 +1,16 @@
 // Keeps a finger on a full-screen layer from scrolling the page behind it.
 
+const SCROLLS = '.messages, .sheet-body';
+
+function hasRoom(list: Element, down: number) {
+  const room = down > 0 ? list.scrollTop : list.scrollHeight - list.clientHeight - list.scrollTop;
+  // Under a pixel is the end: a zoomed page scrolls in fractions.
+  return room >= 1;
+}
+
 /**
- * Lets a drag on `element` scroll the `.messages` list or the `.sheet-body` in it and nothing else. With its keyboard
+ * Lets a drag on `element` scroll the `.messages` list or the `.sheet-body` in it and nothing
+ * else: the list first, and the body around it once the list is at its end. With its keyboard
  * up, an iPhone scrolls the page whatever `overflow: hidden` on it says.
  */
 export function holdPage(element: HTMLElement) {
@@ -17,15 +26,9 @@ export function holdPage(element: HTMLElement) {
     const down = touch.clientY - lastY;
     lastY = touch.clientY;
 
-    const list =
-      event.target instanceof Element ? event.target.closest('.messages, .sheet-body') : null;
-    const room = list
-      ? down > 0
-        ? list.scrollTop
-        : list.scrollHeight - list.clientHeight - list.scrollTop
-      : 0;
-    // Under a pixel is the end: a zoomed page scrolls in fractions.
-    if (room < 1 && event.cancelable) event.preventDefault();
+    let list = event.target instanceof Element ? event.target.closest(SCROLLS) : null;
+    while (list && !hasRoom(list, down)) list = list.parentElement?.closest(SCROLLS) ?? null;
+    if (!list && event.cancelable) event.preventDefault();
   };
 
   element.addEventListener('touchstart', onStart, { passive: true });

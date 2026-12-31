@@ -205,6 +205,16 @@ describe('holdPage', () => {
     expect([drag(line!, 50), drag(line!, 150)]).toEqual([true, true]);
 
     expect(drag(heading!, 50, 2)).toBe(false);
+
+    // In a body that scrolls too, that one takes over where the list has no room.
+    const around = { clientHeight: 300, scrollHeight: 1000, scrollTop: 700 };
+    layer.className = 'sheet-body';
+    const sheet = document.createElement('div');
+    sheet.append(layer);
+    for (const key of ['clientHeight', 'scrollHeight', 'scrollTop'] as const) {
+      Object.defineProperty(layer, key, { get: () => around[key] });
+    }
+    expect([drag(line!, 50), drag(line!, 150)]).toEqual([true, false]);
     release();
     expect(drag(heading!, 50)).toBe(false);
   });

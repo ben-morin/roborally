@@ -1069,6 +1069,17 @@ describe('AccountsMenu edit profile, appearance', () => {
     expect(keepAppearance).not.toHaveBeenCalled();
   });
 
+  it('does not undo a look saved elsewhere while the form was open', async () => {
+    await profileForm('light');
+    await Meteor.users.updateAsync(Meteor.userId()!, { $set: { appearance: 'dark' } }); // Signed in just above.
+    await userEvent.type(screen.getByLabelText('Username'), 'x');
+    expect(within(group()).getByRole('radio', { name: 'Dark' })).toBeChecked();
+    await save();
+    await expectSavedToast();
+    expect(setAppearance).not.toHaveBeenCalled();
+    expect(previewAppearance).not.toHaveBeenCalledWith('light');
+  });
+
   it('keeps the saved look before the preview ends', async () => {
     await profileForm('light');
     await pick('Dark');

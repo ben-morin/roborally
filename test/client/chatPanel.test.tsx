@@ -9,6 +9,7 @@ vi.mock('../../client/helper/modalDialogs.ts', () => ({
   modalAlert: vi.fn(),
 }));
 
+import { ChatScroller } from '../../client/views/chat/ChatScroller.tsx';
 import { ChatPanel } from '../../client/views/chat/ChatPanel.tsx';
 import { modalAlert } from '../../client/helper/modalDialogs.ts';
 import { formatFullDate } from '../../client/helper/datehelper.ts';
@@ -330,6 +331,43 @@ describe('ChatPanel', () => {
       await say(2001, 2002, 'me');
       rerender(<ChatPanel />);
       expect(scrollTo).toHaveBeenLastCalledWith({ top: 2020, behavior: 'smooth' });
+    });
+
+    it('keeps the place while hidden, until a new line comes', async () => {
+      const line = (i: number) => ({ _id: `l${i}`, gameId: 'g', message: `m${i}`, submitted: i });
+      const draw = (count: number, shown: boolean) => (
+        <ChatScroller
+          feed={{
+            loading: false,
+            lines: Array.from({ length: count }, (_, i) => line(i)),
+            loadOlder: undefined,
+          }}
+          shown={shown}
+        />
+      );
+      const { container, rerender } = renderAt(draw(100, true));
+      const list = container.querySelector<HTMLElement>('.messages')!; // Always drawn.
+      for (const top of [1700, 900]) {
+        list.scrollTop = top;
+        fireEvent.scroll(list);
+      }
+      scrollTo.mockClear();
+
+      rerender(draw(100, false));
+      rerender(draw(100, true));
+      expect(scrollTo).not.toHaveBeenCalled();
+      expect(list.scrollTop).toBe(900);
+
+      rerender(draw(100, false));
+      rerender(draw(101, false));
+      expect(scrollTo).toHaveBeenCalledTimes(1);
+    });
+
+    it('asks for nothing on its way to the end, whatever its place says', async () => {
+      await say(0, 100);
+      // The mocked `scrollTo` leaves it at the top, as a list whose dialog has just opened is.
+      renderAt(<ChatPanel />);
+      expect(askedFor()).toBe(100);
     });
 
     it('follows new lines again once the reader is back at the end', async () => {

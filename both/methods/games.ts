@@ -75,8 +75,12 @@ export async function joinGameAsync(gameId: string, user: Meteor.User | null) {
     const live = await Games.findOneAsync(gameId);
     if (live?.started) {
       const seat = await Players.findOneAsync(playerId);
-      // Gone: the deal made the request already.
-      if (!seat) return true;
+      // Gone: the deal made the request already, maybe before the cards above were written. Left
+      // there, they would stand in for the hand of the seat the owner gives this player later.
+      if (!seat) {
+        await Cards.removeAsync({ playerId });
+        return true;
+      }
       if (isUnplaced(seat)) {
         if ((await GameState.lateJoinToRequestAsync(live, seat)) === 'refused') {
           throw new Meteor.Error(403, 'Game already started.');
