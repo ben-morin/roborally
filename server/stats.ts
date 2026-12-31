@@ -2,10 +2,12 @@ import { BoardBox } from '../both/board_box.ts';
 import { getUsername } from '../both/permissions.ts';
 import { Games, type GameDoc } from '../collections/games.ts';
 import { Players, type PlayerDoc } from '../collections/players.ts';
-import { Stats, STATS_ID, type StatsDoc } from '../collections/stats.ts';
+import { Stats, STATS_ID, type StatsDoc, type TitleCounter } from '../collections/stats.ts';
 
 // A board with fewer counted games than this is no record holder.
 const MIN_BOARD_GAMES = 3;
+// A win rate or an average over fewer games than this says little.
+const MIN_PLAYER_GAMES = 5;
 const TOP_BOARDS = 3;
 const WEEKS = 12;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -26,13 +28,22 @@ type StatsGame = Pick<
   | 'winner'
   | 'winnerUserId'
 >;
-type StatsSeat = Pick<PlayerDoc, 'gameId' | 'userId' | 'lives' | 'visited_checkpoints'>;
+type StatsSeat = Pick<PlayerDoc, 'gameId' | 'userId' | 'lives' | 'visited_checkpoints' | 'tally'>;
 type StatsAccount = Pick<Meteor.User, '_id' | 'profile' | 'emails'>;
 
 interface BoardTally {
   boardName: string;
   games: number;
   seats: number;
+  flags: number;
+  destroyed: number;
+}
+
+interface PlayerTally {
+  userId: string;
+  name: string;
+  games: number;
+  wins: number;
   flags: number;
   destroyed: number;
 }
@@ -57,7 +68,7 @@ export async function buildStats() {
   ).fetchAsync();
   const seats = await Players.find(
     {},
-    { fields: { gameId: 1, userId: 1, lives: 1, visited_checkpoints: 1 } }
+    { fields: { gameId: 1, userId: 1, lives: 1, visited_checkpoints: 1, tally: 1 } }
   ).fetchAsync();
   const accounts = await Meteor.users
     .find({}, { fields: { 'profile.name': 1, emails: 1 } })
@@ -82,6 +93,7 @@ export function computeStats(
   const countedSeats = [...seatsByGame.values()].flat();
   const seatedGames = [...seatsByGame.values()].filter((inGame) => inGame.length > 0).length;
   const boards = tallyBoards(counted, seatsByGame);
+  const title = (counter: TitleCounter) => titleOf(counter, countedSeats, accounts);
 
   return {
     players: accounts.length,
@@ -92,7 +104,21 @@ export function computeStats(
     robotsDestroyed: sum(countedSeats.map(destroyedCount)),
     ...boardRecords(boards),
     longestGame: longestGame(counted),
-    mostDestroyed: mostDestroyed(countedSeats, accounts),
+    shortestWin: shortestWin(counted, seatsByGame),
+    ...playerRecords(tallyPlayers(counted, seatsByGame, accounts)),
+    titles: {
+      pushes: title('pushes'),
+      timesPushed: title('timesPushed'),
+      hitsGiven: title('hitsGiven'),
+      hitsTaken: title('hitsTaken'),
+      pits: title('pits'),
+      boardDamage: title('boardDamage'),
+      roundsDown: title('roundsDown'),
+      optionCards: title('optionCards'),
+      beltTiles: title('beltTiles'),
+      gearTurns: title('gearTurns'),
+      pusherMoves: title('pusherMoves'),
+    },
     weeks: gamesPerWeek(counted, now),
     endings: countEndings(counted, seatsByGame),
     topBoards: boards.slice(0, TOP_BOARDS).map(({ boardName, games }) => ({ boardName, games })),
@@ -180,20 +206,120 @@ function longestGame(games: StatsGame[]): StatsDoc['longestGame'] {
   return longest && { boardName: longest.boardName, rounds: longest.programRound };
 }
 
-function mostDestroyed(seats: StatsSeat[], accounts: StatsAccount[]): StatsDoc['mostDestroyed'] {
-  const byAccount = new Map<string, number>();
-  for (const seat of seats) {
-    byAccount.set(seat.userId, (byAccount.get(seat.userId) ?? 0) + destroyedCount(seat));
+function shortestWin(
+  games: StatsGame[],
+  seatsByGame: Map<string, StatsSeat[]>
+): StatsDoc['shortestWin'] {
+  const byFlag = games
+    .filter((game) => endingOf(game, seatsByGame) === 'flag')
+    .sort((a, b) => (b.stopped ?? 0) - (a.stopped ?? 0));
+  const shortest = highest(byFlag, (game) => -game.programRound);
+  return shortest && { boardName: shortest.boardName, rounds: shortest.programRound };
+}
+
+// Accounts that still exist, by name, so a tie never trades places between rebuilds.
+function tallyPlayers(
+  games: StatsGame[],
+  seatsByGame: Map<string, StatsSeat[]>,
+  accounts: StatsAccount[]
+): PlayerTally[] {
+  const players = new Map<string, PlayerTally>(
+    accounts.map((account) => [
+      account._id,
+      {
+        userId: account._id,
+        name: getUsername(account),
+        games: 0,
+        wins: 0,
+        flags: 0,
+        destroyed: 0,
+      },
+    ])
+  );
+  for (const { _id, winnerUserId } of games) {
+    for (const seat of seatsByGame.get(_id) ?? []) {
+      const player = players.get(seat.userId);
+      if (!player) continue;
+      player.games++;
+      // Per seat, so a winner whose seat is gone never has more wins than games.
+      if (seat.userId === winnerUserId) player.wins++;
+      player.flags += seat.visited_checkpoints;
+      player.destroyed += destroyedCount(seat);
+    }
+  }
+  return [...players.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function playerRecords(
+  players: PlayerTally[]
+): Pick<StatsDoc, 'bestWinRate' | 'mostFlags' | 'mostDestroyed'> {
+  // More games first, so the same rate over more of them wins.
+  const regulars = players
+    .filter((player) => player.games >= MIN_PLAYER_GAMES && player.wins > 0)
+    .sort((a, b) => b.games - a.games);
+  const winner = highest(regulars, (player) => player.wins / player.games);
+  const flags = highest(
+    players.filter((player) => player.flags > 0),
+    (player) => player.flags
+  );
+  const destroyed = highest(
+    players.filter((player) => player.destroyed > 0),
+    (player) => player.destroyed
+  );
+  return {
+    bestWinRate: winner && {
+      userId: winner.userId,
+      name: winner.name,
+      wins: winner.wins,
+      games: winner.games,
+    },
+    mostFlags: flags && { userId: flags.userId, name: flags.name, flags: flags.flags },
+    mostDestroyed: destroyed && {
+      userId: destroyed.userId,
+      name: destroyed.name,
+      destroyed: destroyed.destroyed,
+    },
+  };
+}
+
+// The leader by sum, and by average over the games that kept this counter: one that did not is no
+// zero. Accounts that still exist, by name, so a tie never trades places between rebuilds.
+function titleOf(
+  counter: TitleCounter,
+  seats: StatsSeat[],
+  accounts: StatsAccount[]
+): StatsDoc['titles'][TitleCounter] {
+  const byAccount = new Map<string, number[]>(accounts.map(({ _id }) => [_id, []]));
+  for (const { userId, tally } of seats) {
+    const count = tally?.[counter];
+    if (count != null) byAccount.get(userId)?.push(count);
   }
   const players = accounts
-    .map((account) => ({
-      userId: account._id,
-      name: getUsername(account),
-      destroyed: byAccount.get(account._id) ?? 0,
-    }))
-    .filter((player) => player.destroyed > 0)
+    .map((account) => {
+      const counts = byAccount.get(account._id) ?? [];
+      return {
+        userId: account._id,
+        name: getUsername(account),
+        games: counts.length,
+        total: sum(counts),
+      };
+    })
+    .filter((player) => player.total > 0)
     .sort((a, b) => a.name.localeCompare(b.name));
-  return highest(players, (player) => player.destroyed);
+  const average = (player: (typeof players)[number]) => player.total / player.games;
+  const most = highest(players, (player) => player.total);
+  const mostPerGame = highest(
+    players.filter((player) => player.games >= MIN_PLAYER_GAMES),
+    average
+  );
+  return {
+    total: most && { userId: most.userId, name: most.name, value: most.total },
+    perGame: mostPerGame && {
+      userId: mostPerGame.userId,
+      name: mostPerGame.name,
+      value: average(mostPerGame),
+    },
+  };
 }
 
 function gamesPerWeek(games: StatsGame[], now: number): StatsDoc['weeks'] {
@@ -215,26 +341,30 @@ function weekStart(time: number) {
   return FIRST_MONDAY + Math.floor((time - FIRST_MONDAY) / WEEK_MS) * WEEK_MS;
 }
 
-// The game keeps no reason for its end, but the winner's row gives it. A game that cannot
-// say, with its board or its winner's row gone, is in none of the three.
 function countEndings(
   games: StatsGame[],
   seatsByGame: Map<string, StatsSeat[]>
 ): StatsDoc['endings'] {
   const endings = { flag: 0, lastRobot: 0, nobody: 0 };
-  for (const { _id, boardName, winner, winnerUserId } of games) {
-    const flags = flagCount(boardName);
-    if (flags === undefined) continue;
-    if (winnerUserId === undefined) {
-      // An old win whose account was never found has a name here, and somebody did win it.
-      if (winner === 'Nobody') endings.nobody++;
-      continue;
-    }
-    const row = seatsByGame.get(_id)?.find((seat) => seat.userId === winnerUserId);
-    if (!row) continue;
-    // The test `checkIfWeHaveAWinner` in both/gamestate.ts makes first.
-    if (row.visited_checkpoints === flags) endings.flag++;
-    else endings.lastRobot++;
+  for (const game of games) {
+    const ending = endingOf(game, seatsByGame);
+    if (ending) endings[ending]++;
   }
   return endings;
+}
+
+// The game keeps no reason for its end, but the winner's row gives it. A game that cannot
+// say, with its board or its winner's row gone, is in none of the three.
+function endingOf(
+  { _id, boardName, winner, winnerUserId }: StatsGame,
+  seatsByGame: Map<string, StatsSeat[]>
+): keyof StatsDoc['endings'] | undefined {
+  const flags = flagCount(boardName);
+  if (flags === undefined) return undefined;
+  // An old win whose account was never found has a name here, and somebody did win it.
+  if (winnerUserId === undefined) return winner === 'Nobody' ? 'nobody' : undefined;
+  const row = seatsByGame.get(_id)?.find((seat) => seat.userId === winnerUserId);
+  if (!row) return undefined;
+  // The test `checkIfWeHaveAWinner` in both/gamestate.ts makes first.
+  return row.visited_checkpoints === flags ? 'flag' : 'lastRobot';
 }

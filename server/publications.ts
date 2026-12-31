@@ -194,7 +194,8 @@ Meteor.publish('players', function (gameId: string) {
   nudgeGameAsync(gameId, this.userId).catch((err) =>
     console.error(`nudge failed for game ${gameId}`, err)
   );
-  return Players.find({ gameId });
+  // No page reads the counters, and they change with every hit.
+  return Players.find({ gameId }, { fields: { tally: 0 } });
 });
 
 Meteor.publish('cards', function (gameId: string) {

@@ -14,6 +14,8 @@ export interface RadioChoice {
   // What the radio says, and so its accessible name.
   label: string;
   disabled?: boolean;
+  // Hover text.
+  title?: string;
 }
 
 export interface RadioGroupProps {
@@ -41,6 +43,7 @@ export function RadioGroup({ labelledBy, className, choices, checked, onChoose }
         <button
           key={choice.label}
           {...radio(index)}
+          title={choice.title}
           className={`${RADIO} ${
             index === checked ? RADIO_CHECKED : choice.disabled ? RADIO_OFF : RADIO_IDLE
           }`}

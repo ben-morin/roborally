@@ -7,6 +7,7 @@ import { runCronJob } from '../stubs/synced-cron.js';
 import { insertGame, insertPlayer } from '../helpers/fixtures.js';
 import { BoardBox } from '../../both/board_box.ts';
 import { Games } from '../../collections/games.ts';
+import { newTally } from '../../collections/players.ts';
 import { Stats } from '../../collections/stats.ts';
 import { buildStats, computeStats } from '../../server/stats.ts';
 
@@ -66,6 +67,9 @@ describe('with no games', () => {
       friendliestBoard: null,
       deadliestBoard: null,
       longestGame: null,
+      shortestWin: null,
+      bestWinRate: null,
+      mostFlags: null,
       mostDestroyed: null,
       endings: { flag: 0, lastRobot: 0, nobody: 0 },
       topBoards: [],
@@ -255,6 +259,98 @@ describe('longest game', () => {
   });
 });
 
+describe('shortest win', () => {
+  const flagWin = (id, programRound, extra = {}) => ({
+    game: finished(id, { programRound, ...wonBy('ann'), ...extra }),
+    seat: seat(id, 'ann', { visited_checkpoints: 3 }),
+  });
+  const shortestOf = (...wins) =>
+    compute({ games: wins.map((win) => win.game), seats: wins.map((win) => win.seat) }).shortestWin;
+
+  it('is the fewest rounds, and the latest on a tie', () => {
+    expect(
+      shortestOf(flagWin('long', 9), flagWin('old', 4, { stopped: NOW - DAY }), {
+        ...flagWin('new', 4, { boardName: 'twister' }),
+        seat: seat('new', 'ann', { visited_checkpoints: 4 }),
+      })
+    ).toEqual({ boardName: 'twister', rounds: 4 });
+  });
+
+  it('leaves out a win by the last robot left, and a game nobody won', () => {
+    expect(
+      shortestOf(
+        {
+          ...flagWin('last_robot', 1),
+          seat: seat('last_robot', 'ann', { visited_checkpoints: 2 }),
+        },
+        { game: finished('nobody', { programRound: 2 }), seat: seat('nobody', 'ann') },
+        flagWin('flag', 6)
+      )
+    ).toEqual({ boardName: 'default', rounds: 6 });
+  });
+});
+
+describe('best win rate', () => {
+  // `userId` plays `played` games of their own and wins the first `won`.
+  const record = (userId, played, won) => {
+    const games = Array.from({ length: played }, (_, i) =>
+      finished(`${userId}${i}`, i < won ? wonBy(userId) : {})
+    );
+    return { games, seats: games.map((game) => seat(game._id, userId)) };
+  };
+  const rateOf = (accounts, ...parts) =>
+    compute({
+      games: parts.flatMap((part) => part.games),
+      seats: parts.flatMap((part) => part.seats),
+      accounts: accounts.map((id) => account(id)),
+    }).bestWinRate;
+
+  it('is the highest share of games won, from five games on', () => {
+    expect(
+      rateOf(['ann', 'bob', 'cat'], record('ann', 10, 4), record('bob', 5, 3), record('cat', 4, 4))
+    ).toEqual({ userId: 'bob', name: 'bob', wins: 3, games: 5 });
+  });
+
+  it('gives a tie to the player with more games', () => {
+    expect(rateOf(['ann', 'bob'], record('ann', 5, 2), record('bob', 10, 4)).userId).toBe('bob');
+  });
+
+  it('is null with no win, and leaves out a deleted account', () => {
+    expect(rateOf(['ann'], record('ann', 5, 0), record('gone', 5, 5))).toBeNull();
+  });
+
+  it('does not count a win whose seat is gone', () => {
+    const { games, seats } = record('ann', 6, 3);
+
+    expect(rateOf(['ann'], { games, seats: seats.slice(1) })).toMatchObject({ wins: 2, games: 5 });
+  });
+});
+
+describe('most flags touched', () => {
+  const games = [finished('a'), finished('b')];
+
+  it('adds up one account over its games, and leaves out a deleted one', () => {
+    const { mostFlags } = compute({
+      games,
+      seats: [
+        seat('a', 'u1', { visited_checkpoints: 2 }),
+        seat('b', 'u1', { visited_checkpoints: 2 }),
+        seat('a', 'u2', { visited_checkpoints: 3 }),
+        seat('b', 'gone', { visited_checkpoints: 9 }),
+      ],
+      accounts: [account('u1', 'ann'), account('u2', 'bob')],
+    });
+
+    expect(mostFlags).toEqual({ userId: 'u1', name: 'ann', flags: 4 });
+  });
+
+  it('is null when no flag was touched', () => {
+    const { mostFlags } = compute({ games, seats: [seat('a', 'u1')], accounts: [account('u1')] });
+
+    expect(mostFlags).toBeNull();
+  });
+});
+
 describe('most destroyed player', () => {
   const games = [finished('a'), finished('b')];
 
@@ -291,6 +387,73 @@ describe('most destroyed player', () => {
     });
 
     expect(mostDestroyed).toBeNull();
+  });
+});
+
+describe('player titles', () => {
+  // One seat per count, each in a game of its own; `undefined` is a seat with no tally.
+  const played = (userId, counts, counter = 'pushes') => {
+    const games = counts.map((_, i) => finished(`${userId}${i}`));
+    return {
+      games,
+      seats: games.map((game, i) =>
+        seat(game._id, userId, {
+          tally: counts[i] === undefined ? undefined : { ...newTally(), [counter]: counts[i] },
+        })
+      ),
+    };
+  };
+  const titlesOf = (names, ...parts) =>
+    compute({
+      games: parts.flatMap((part) => part.games),
+      seats: parts.flatMap((part) => part.seats),
+      accounts: names.map((name) => account(name)),
+    }).titles;
+
+  it('has one winner by the sum and another by the average', () => {
+    const { pushes } = titlesOf(
+      ['ann', 'bob'],
+      played('ann', [2, 2, 2, 2, 2, 2, 2, 2]),
+      played('bob', [3, 3, 3, 3, 0])
+    );
+
+    expect(pushes).toEqual({
+      total: { userId: 'ann', name: 'ann', value: 16 },
+      perGame: { userId: 'bob', name: 'bob', value: 2.4 },
+    });
+  });
+
+  it('divides only by the games that kept the counter, and needs five of them', () => {
+    const { pushes } = titlesOf(
+      ['ann', 'bob'],
+      played('ann', [1, 1, 1, 1, 1, null, undefined]),
+      played('bob', [9, 9, 9, 9, null, undefined])
+    );
+
+    expect(pushes.perGame).toEqual({ userId: 'ann', name: 'ann', value: 1 });
+    expect(pushes.total).toEqual({ userId: 'bob', name: 'bob', value: 36 });
+  });
+
+  it('gives a tie to the first name, and leaves out a deleted account', () => {
+    const { pushes } = titlesOf(
+      ['bob', 'ann'],
+      played('bob', [4]),
+      played('ann', [4]),
+      played('gone', [9])
+    );
+
+    expect(pushes.total.name).toBe('ann');
+  });
+
+  it('reads each counter on its own, and is null for one nobody has', () => {
+    const counters = ['timesPushed', 'hitsGiven', 'hitsTaken', 'pits', 'boardDamage'];
+    counters.push('roundsDown', 'optionCards', 'beltTiles', 'gearTurns', 'pusherMoves');
+    for (const counter of counters) {
+      const titles = titlesOf(['ann'], played('ann', [3], counter));
+
+      expect(titles[counter].total).toEqual({ userId: 'ann', name: 'ann', value: 3 });
+      expect(titles.pushes).toEqual({ total: null, perGame: null });
+    }
   });
 });
 

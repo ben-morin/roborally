@@ -6,7 +6,7 @@ import { Board } from '../../both/board.ts';
 import { Tile } from '../../both/tile.ts';
 import { BoardBox } from '../../both/board_box.ts';
 import { Games } from '../../collections/games.ts';
-import { Players } from '../../collections/players.ts';
+import { newTally, Players } from '../../collections/players.ts';
 import { Cards } from '../../collections/cards.ts';
 import { Decks } from '../../collections/deck.ts';
 import { Chat } from '../../collections/chat.ts';
@@ -797,5 +797,211 @@ describe('executeRepairs', () => {
     expect(await Chat.find({ gameId: game._id }).countAsync()).toBe(0);
     const deckDoc = await Decks.findOneAsync({ gameId: game._id });
     expect(deckDoc.optionCards).toEqual([]);
+  });
+});
+
+describe('the counters for the stats', () => {
+  const setUp = async (...robots) => {
+    const game = await insertGame();
+    const inserted = [];
+    for (const robot of robots) {
+      const player = await insertPlayer(game._id, { tally: newTally(), ...robot });
+      await insertCards(player._id, game._id);
+      inserted.push(player);
+    }
+    await insertDeck(game._id);
+    return inserted;
+  };
+  // Only what is not zero, so a counter that moved and should not have fails the test.
+  const counted = async (player) => {
+    const { tally } = await Players.findOneAsync(player._id);
+    return Object.fromEntries(Object.entries(tally).filter(([, n]) => n !== 0));
+  };
+  const play = async (promise) => {
+    await vi.runAllTimersAsync();
+    await promise;
+  };
+  const at = (x, y, extra = {}) => ({ position: { x, y }, direction: GameLogic.RIGHT, ...extra });
+  const row = async (player) => Players.findOneAsync(player._id);
+
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('credits a chain push to the robot that played the card', async () => {
+    stubBoard();
+    const [a, b, c] = await setUp(at(0, 1), at(1, 1), at(2, 1));
+
+    await play(GameLogic.playCard(a, CARD.STEP_FORWARD));
+
+    expect(await counted(a)).toEqual({ pushes: 2 });
+    expect(await counted(b)).toEqual({ timesPushed: 1 });
+    expect(await counted(c)).toEqual({ timesPushed: 1 });
+  });
+
+  it('counts a robot once per card, however far it goes, and again for the next card', async () => {
+    stubBoard(9, 6);
+    const [a, b] = await setUp(at(0, 1), at(1, 1));
+
+    await play(GameLogic.playCard(a, CARD.STEP_FORWARD_3));
+    expect(await counted(a)).toEqual({ pushes: 1 });
+    expect(await counted(b)).toEqual({ timesPushed: 1 });
+
+    await play(GameLogic.playCard(a, CARD.STEP_FORWARD));
+    expect(await counted(a)).toEqual({ pushes: 2 });
+    expect(await counted(b)).toEqual({ timesPushed: 2 });
+  });
+
+  it('counts no push that a wall blocks', async () => {
+    const board = stubBoard();
+    board.addWall(1, 1, 'right');
+    const [a, b] = await setUp(at(0, 1), at(1, 1));
+
+    await play(GameLogic.playCard(a, CARD.STEP_FORWARD));
+
+    expect((await row(a)).position).toEqual({ x: 0, y: 1 });
+    expect(await counted(a)).toEqual({});
+    expect(await counted(b)).toEqual({});
+  });
+
+  it('counts a robot pushed in a pit for both', async () => {
+    const board = stubBoard();
+    board.getTile(2, 1).type = Tile.VOID;
+    const [a, b] = await setUp(at(0, 1), at(1, 1));
+
+    await play(GameLogic.playCard(a, CARD.STEP_FORWARD));
+
+    expect(await counted(a)).toEqual({ pushes: 1, pushedOut: 1 });
+    expect(await counted(b)).toEqual({ pits: 1, timesPushed: 1 });
+  });
+
+  it('counts a fall off the board', async () => {
+    stubBoard();
+    const [a] = await setUp(at(5, 1));
+
+    await play(GameLogic.playCard(a, CARD.STEP_FORWARD));
+
+    expect(await counted(a)).toEqual({ edges: 1 });
+  });
+
+  it("counts a board pusher for each robot it moves, and as nobody's push", async () => {
+    const board = stubBoard();
+    const tile = board.getTile(1, 1);
+    tile.type = Tile.PUSHER;
+    tile.pusher_type = 1;
+    tile.move = { x: 1, y: 0 };
+    const [a, b] = await setUp(at(1, 1), at(2, 1));
+
+    await play(GameLogic.executePushers([await row(a), await row(b)]));
+
+    expect((await row(b)).position).toEqual({ x: 3, y: 1 });
+    expect(await counted(a)).toEqual({ pusherMoves: 1 });
+    expect(await counted(b)).toEqual({ pusherMoves: 1 });
+  });
+
+  it('counts each tile a belt carries a robot, two on an express belt, and none when blocked', async () => {
+    const board = stubBoard();
+    const belt = (x, y, speed) =>
+      Object.assign(board.getTile(x, y), {
+        type: Tile.ROLLER,
+        speed,
+        move: { x: 1, y: 0 },
+        rotate: 0,
+      });
+    belt(0, 1, 2);
+    belt(1, 1, 2);
+    belt(0, 3, 1);
+    const [express, stuck, still] = await setUp(at(0, 1), at(0, 3), at(1, 3));
+    const all = async () => [await row(express), await row(stuck), await row(still)];
+
+    await play(GameLogic.executeRollers(await all()));
+    await play(GameLogic.executeExpressRollers(await all()));
+
+    expect((await row(express)).position).toEqual({ x: 2, y: 1 });
+    expect(await counted(express)).toEqual({ beltTiles: 2 });
+    expect(await counted(stuck)).toEqual({});
+    expect(await counted(still)).toEqual({});
+  });
+
+  it('counts a turn by a gear', async () => {
+    const board = stubBoard();
+    Object.assign(board.getTile(1, 1), { type: Tile.GEAR, rotate: 1 });
+    const [a, b] = await setUp(at(1, 1), at(3, 3));
+
+    await play(GameLogic.executeGears([a, b]));
+
+    expect(await counted(a)).toEqual({ gearTurns: 1 });
+    expect(await counted(b)).toEqual({});
+  });
+
+  it('counts ramming gear as a hit', async () => {
+    stubBoard();
+    const [a, b] = await setUp(at(0, 1, { optionCards: { ramming_gear: true } }), at(1, 1));
+
+    await play(GameLogic.playCard(a, CARD.STEP_FORWARD));
+
+    expect(await counted(a)).toEqual({ pushes: 1, hitsGiven: 1 });
+    expect(await counted(b)).toEqual({ hitsTaken: 1, timesPushed: 1 });
+  });
+
+  it('counts the strength of a board laser, and the robot it destroys', async () => {
+    const board = stubBoard();
+    board.getTile(1, 1).damage = 2;
+    const [a] = await setUp(at(1, 1, { damage: 8 }));
+
+    await play(GameLogic.executeLasers([a]));
+
+    expect((await row(a)).lives).toBe(2);
+    expect(await counted(a)).toEqual({ boardDamage: 2, shotDown: 1 });
+  });
+
+  it('counts robot lasers: two that face each other, one of them double-barreled', async () => {
+    stubBoard();
+    const [a, b] = await setUp(
+      at(0, 1, { optionCards: { 'double-barreled_laser': true } }),
+      at(3, 1, { direction: GameLogic.LEFT })
+    );
+
+    await play(GameLogic.executeLasers([a, b]));
+
+    expect(await counted(a)).toEqual({ hitsGiven: 2, hitsTaken: 1 });
+    expect(await counted(b)).toEqual({ hitsGiven: 1, hitsTaken: 2 });
+  });
+
+  it('counts a hit that an ablative coat soaks up', async () => {
+    stubBoard();
+    const [a, b] = await setUp(
+      at(0, 1),
+      at(3, 1, { optionCards: { ablative_coat: true }, ablativeCoat: null })
+    );
+
+    await play(GameLogic.executeLasers([a, b]));
+
+    expect((await row(b)).damage).toBe(0);
+    expect(await counted(a)).toEqual({ hitsGiven: 1 });
+    expect(await counted(b)).toEqual({ hitsTaken: 1 });
+  });
+
+  it('counts an option card drawn, and not one the empty piles could not give', async () => {
+    const board = stubBoard();
+    board.getTile(1, 1).option = true;
+    const [a] = await setUp(at(1, 1));
+
+    await play(GameLogic.executeRepairs([await row(a)]));
+    expect(await counted(a)).toEqual({});
+
+    await Decks.updateAsync({ gameId: a.gameId }, { $set: { optionCards: ['brakes'] } });
+    await play(GameLogic.executeRepairs([await row(a)]));
+    expect(await counted(a)).toEqual({ optionCards: 1 });
+  });
+
+  it('leaves a seat from before the counters without any', async () => {
+    stubBoard();
+    const [a, b] = await setUp(at(0, 1, { tally: undefined }), at(1, 1, { tally: undefined }));
+
+    await play(GameLogic.playCard(a, CARD.STEP_FORWARD));
+    await play(GameLogic.executeLasers([await row(a), await row(b)]));
+
+    expect((await row(a)).tally).toBeUndefined();
+    expect((await row(b)).tally).toBeUndefined();
   });
 });

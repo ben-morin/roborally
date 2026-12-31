@@ -25,7 +25,7 @@ import {
   JoinRequests,
   joinRequestId,
 } from '../../collections/joinRequests.ts';
-import { Players } from '../../collections/players.ts';
+import { newTally, Players } from '../../collections/players.ts';
 import { LEGACY_BOARD_ORDER } from '../../server/backfill.ts';
 import { STALL_MS } from '../../server/resume.ts';
 import { BoardBox } from '../../both/board_box.ts';
@@ -366,6 +366,116 @@ describe('startup backfill', () => {
     expect(await startedAt(lobby)).toBeUndefined();
     const lines = log.mock.calls.map((call) => call.join(' '));
     expect(lines).toContain('Backfilled startedAt on 2 game(s), 1 from the chat');
+  });
+
+  describe('the counters of old games, from the chat', () => {
+    const NEW = Date.UTC(2026, 9, 1);
+    const UNKNOWN = Object.fromEntries(Object.keys(newTally()).map((counter) => [counter, null]));
+    const HITS = { ...UNKNOWN, hitsGiven: 0, hitsTaken: 0, boardDamage: 0 };
+    const seatOf = (game, name, extra = {}) =>
+      insertPlayer(game._id, { name, userId: name, ...extra });
+    const say = async (game, ...messages) => {
+      for (const message of messages) {
+        await Chat.insertAsync({ gameId: game._id, message, submitted: 1 });
+      }
+    };
+    const oldGame = (extra = {}) => insertGame({ winner: 'Nobody', startedAt: NEW, ...extra });
+    const tallyOf = async (seat) => (await Players.findOneAsync(seat._id)).tally;
+
+    it('counts the lines of each robot in its own game, and leaves the rest unknown', async () => {
+      const game = await oldGame();
+      const ann = await seatOf(game, 'ann b. +1');
+      const bob = await seatOf(game, 'bob');
+      const other = await oldGame();
+      const otherBob = await seatOf(other, 'bob');
+      await say(
+        game,
+        'Game started',
+        'bob was shot by ann b. +1, Total damage: 1',
+        'bob was shot by ann b. +1, Total damage: 2',
+        'ann b. +1 was shot by bob, Total damage: 1',
+        'ann b. +1 was hit by a laser, total damage: 2',
+        'bob drew option card Brakes',
+        // Left the game, so only bob's half counts.
+        'bob was shot by gone, Total damage: 3'
+      );
+      await say(other, 'Game started');
+      // A player can type the same words.
+      await Chat.insertAsync({
+        gameId: game._id,
+        message: 'ann b. +1 was shot by bob, Total damage: 9',
+        submitted: 1,
+        userId: 'bob',
+        author: 'bob',
+      });
+
+      await runStartup();
+
+      expect(await tallyOf(ann)).toEqual({
+        ...HITS,
+        hitsGiven: 2,
+        hitsTaken: 1,
+        boardDamage: 1,
+        optionCards: 0,
+      });
+      expect(await tallyOf(bob)).toEqual({ ...HITS, hitsGiven: 1, hitsTaken: 3, optionCards: 1 });
+      expect(await tallyOf(otherBob)).toEqual({ ...HITS, optionCards: 0 });
+    });
+
+    it('does not know the option cards of a game from before their line', async () => {
+      const game = await oldGame({ startedAt: Date.UTC(2026, 4, 1) });
+      const ann = await seatOf(game, 'ann');
+      await say(game, 'Game started');
+
+      await runStartup();
+
+      expect(await tallyOf(ann)).toEqual(HITS);
+    });
+
+    it.each([
+      ['with no chat left', [], 'bob'],
+      ['with a replayed turn', ['Game started', 'Server restarted — replaying this turn'], 'bob'],
+      [
+        'with two robots of one name',
+        ['Game started', 'ann was shot by ann, Total damage: 1'],
+        'ann',
+      ],
+    ])('marks a game %s as unknown', async (_, messages, second) => {
+      const game = await oldGame();
+      const seats = [await seatOf(game, 'ann'), await seatOf(game, second)];
+      await say(game, ...messages);
+
+      await runStartup();
+
+      for (const seat of seats) expect(await tallyOf(seat)).toEqual(UNKNOWN);
+    });
+
+    it('leaves a counted seat, a lobby and a game in play alone', async () => {
+      const counted = await seatOf(await oldGame(), 'ann', { tally: { ...newTally(), pushes: 4 } });
+      const lobby = await seatOf(await insertGame({ started: false }), 'ann');
+      const playing = await seatOf(await insertGame({ startedAt: NEW }), 'ann');
+
+      await runStartup();
+
+      expect((await tallyOf(counted)).pushes).toBe(4);
+      expect(await tallyOf(lobby)).toBeUndefined();
+      expect(await tallyOf(playing)).toBeUndefined();
+    });
+
+    it('has nothing to do at the second boot, whatever the chat said', async () => {
+      const told = await oldGame();
+      await seatOf(told, 'ann');
+      await say(told, 'Game started');
+      await seatOf(await oldGame(), 'bob');
+      await runStartup();
+      const find = vi.spyOn(Chat, 'find');
+      const update = vi.spyOn(Players, 'updateAsync');
+
+      await runStartup();
+
+      expect(find).not.toHaveBeenCalled();
+      expect(update.mock.calls.filter(([, modifier]) => modifier.$set?.tally)).toEqual([]);
+    });
   });
 
   // Required too, and 30 s was the only length before the owner could choose one.

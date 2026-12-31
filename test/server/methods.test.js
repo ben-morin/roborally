@@ -30,7 +30,7 @@ import {
   JoinRequests,
   joinRequestId,
 } from '../../collections/joinRequests.ts';
-import { newCardsDoc, newPlayerDoc, Players } from '../../collections/players.ts';
+import { newTally, newCardsDoc, newPlayerDoc, Players } from '../../collections/players.ts';
 import { Stats } from '../../collections/stats.ts';
 
 const call = (name, ...args) => Meteor.callAsync(name, ...args);
@@ -263,6 +263,7 @@ describe('joinGame', () => {
       optionCards: {},
       // Seeded null rather than left absent, so the schema can require it.
       ablativeCoat: null,
+      tally: newTally(),
     });
     expect(player.cards).toEqual(Array(GameLogic.CARD_SLOTS).fill(CardLogic.EMPTY));
 

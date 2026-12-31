@@ -11,7 +11,7 @@ import { BoardBox } from '../both/board_box.ts';
 import { Chat } from '../collections/chat.ts';
 import { Decks } from '../collections/deck.ts';
 import { Games, type GameDoc, type SegmentSnapshot } from '../collections/games.ts';
-import { Players } from '../collections/players.ts';
+import { newTally, Players, type Player, type Tally } from '../collections/players.ts';
 import { endGameOnGoneBoardAsync } from './resume.ts';
 
 // The order matters where one repair reads what an earlier one wrote; each such edge is
@@ -22,6 +22,8 @@ export async function backfillAsync() {
   await repairEarlyGamesAsync();
   await backfillDeckSizeAsync();
   await backfillStartedAtAsync();
+  // After the start times, which say whether a game's chat would have named its option cards.
+  await backfillTalliesAsync();
   await backfillBoardNamesAsync();
   await backfillTimedRoundsAsync();
   await backfillRoundSecondsAsync();
@@ -138,6 +140,105 @@ async function backfillStartedAtAsync() {
     await Games.updateAsync(game._id, { $set: { startedAt: start ?? game.submitted } });
   }
   console.log(`Backfilled startedAt on ${games.length} game(s), ${fromChat} from the chat`);
+}
+
+// No chat line told of an option card drawn before this day, so no line then means nothing.
+const OPTION_LINES_SINCE = Date.UTC(2026, 7, 21);
+
+const SHOT = /^(.+) was shot by (.+), Total damage: /;
+const BOARD_LASER = /^(.+) was hit by a laser, total damage: /;
+const OPTION_CARD = /^(.+) drew option card /;
+const TALLY_LINES =
+  /^Game started|^Server restarted| was shot by | was hit by a laser, | drew option card /;
+
+// The counters of games from before them, as far as the chat tells. Every seat gets a tally, all
+// null when the chat says nothing, and that is what marks it done. Only finished games: one in
+// play gets its tally at the first boot after its end, from a chat that has the whole game.
+async function backfillTalliesAsync() {
+  const seats = await Players.find(
+    { tally: { $exists: false } },
+    { fields: { gameId: 1, name: 1 } }
+  ).fetchAsync();
+  if (seats.length === 0) return;
+  const games = await Games.find(
+    { started: true, winner: { $exists: true } },
+    { fields: { startedAt: 1 } }
+  ).fetchAsync();
+  const seatsByGame = groupByGame(seats);
+  const old = games.filter((game) => seatsByGame.has(game._id));
+  if (old.length === 0) return;
+
+  // One read for every game, as above, and never a player's own line.
+  const lines = await Chat.find(
+    { message: TALLY_LINES, userId: { $exists: false } },
+    { fields: { gameId: 1, message: 1 } }
+  ).fetchAsync();
+  const linesByGame = groupByGame(lines);
+  let filled = 0;
+  for (const { _id, startedAt = 0 } of old) {
+    const inGame = seatsByGame.get(_id) ?? [];
+    const messages = (linesByGame.get(_id) ?? []).map((line) => line.message);
+    const tallies = talliesFromChat(inGame, messages, startedAt >= OPTION_LINES_SINCE);
+    for (const [index, seat] of inGame.entries()) {
+      await Players.updateAsync(seat._id, { $set: { tally: tallies[index] } });
+      filled++;
+    }
+  }
+  console.log(`Backfilled tally on ${filled} player(s) of ${old.length} game(s)`);
+}
+
+function groupByGame<T extends { gameId: string }>(docs: T[]) {
+  const groups = new Map<string, T[]>();
+  for (const doc of docs) {
+    const group = groups.get(doc.gameId);
+    if (group) group.push(doc);
+    else groups.set(doc.gameId, [doc]);
+  }
+  return groups;
+}
+
+// What no line tells: a push, and how a robot was destroyed. A robot that stayed powered down
+// got no line either.
+const UNKNOWN = Object.fromEntries(
+  Object.keys(newTally()).map((counter) => [counter, null])
+  // `fromEntries` widens the keys to string; they are the tally's own.
+) as Record<keyof Tally, null>;
+
+function talliesFromChat(
+  seats: Pick<Player, 'name'>[],
+  messages: string[],
+  optionLines: boolean
+): Tally[] {
+  const byName = new Map<string, Tally>(
+    seats.map(({ name }) => [name, { ...UNKNOWN, hitsGiven: 0, hitsTaken: 0, boardDamage: 0 }])
+  );
+  // No chat left, two robots the lines cannot tell apart, or a replayed turn that is in twice.
+  if (
+    messages.length === 0 ||
+    byName.size < seats.length ||
+    messages.some((message) => message.startsWith('Server restarted'))
+  ) {
+    return seats.map(() => ({ ...UNKNOWN }));
+  }
+
+  if (optionLines || messages.some((message) => OPTION_CARD.test(message))) {
+    for (const tally of byName.values()) tally.optionCards = 0;
+  }
+  // A name with no seat left the game: the other robot's half of the line still counts.
+  const add = (name: string | undefined, counter: keyof Tally) => {
+    const tally = name === undefined ? undefined : byName.get(name);
+    if (tally) tally[counter] = (tally[counter] ?? 0) + 1;
+  };
+  for (const message of messages) {
+    const shot = SHOT.exec(message);
+    add(shot?.[1], 'hitsTaken');
+    add(shot?.[2], 'hitsGiven');
+    // One per line: a double laser's line does not say its strength.
+    add(BOARD_LASER.exec(message)?.[1], 'boardDamage');
+    add(OPTION_CARD.exec(message)?.[1], 'optionCards');
+  }
+  // One tally per seat, as no two share a name.
+  return seats.map(({ name }) => byName.get(name)!);
 }
 
 // `boardId` is the board's position in a list, and a board inserted anywhere but the end

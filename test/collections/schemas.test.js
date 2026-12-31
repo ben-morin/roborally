@@ -106,7 +106,16 @@ const EXPECTED = {
     ],
     // Added once the game starts, or later still. A player who joins a game that never
     // starts never grows any of them.
-    optional: ['direction', 'robotId', 'start', 'submitted', 'playedCardsCnt', 'shotDistance'],
+    // `tally` is in the insert too, but a seat from before the counters has none.
+    optional: [
+      'direction',
+      'robotId',
+      'start',
+      'submitted',
+      'playedCardsCnt',
+      'shotDistance',
+      'tally',
+    ],
   },
   Highscores: {
     // Rebuilt wholesale each time, so a row is complete but for a date none of its games kept.
@@ -131,7 +140,11 @@ const EXPECTED = {
       'friendliestBoard',
       'deadliestBoard',
       'longestGame',
+      'shortestWin',
+      'bestWinRate',
+      'mostFlags',
       'mostDestroyed',
+      'titles',
       'weeks',
       'endings',
       'topBoards',

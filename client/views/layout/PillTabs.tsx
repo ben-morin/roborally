@@ -21,9 +21,10 @@ export interface PillTabsProps {
 // The selected and idle halves below carry the whole of their own color for the same reason a
 // component splits a variant: two utilities for one property are ordered by the generated
 // stylesheet, not by the order they are written in the class attribute.
+// The container query is for the stats card on a tablet, where three tabs are wider than the card.
 const TABLIST = 'inline-flex gap-1 rounded-full bg-raised p-1';
 const TAB =
-  'h-9 max-md:h-11 max-md:px-3 cursor-pointer rounded-full border-0 px-[18px] text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal';
+  'h-9 max-md:h-11 max-md:px-3 @max-[280px]:px-1.5 cursor-pointer rounded-full border-0 px-[18px] text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal';
 const TAB_ACTIVE = 'bg-teal text-navy';
 const TAB_IDLE = 'bg-transparent text-white/70 hover:bg-raised-hover hover:text-white';
 

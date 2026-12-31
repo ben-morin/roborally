@@ -14,6 +14,12 @@ import { resetSubscriptions, subscriptions_ } from '../stubs/react-meteor-data.j
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 const GAMES = [4, 6, 5, 8, 7, 9, 6, 10, 12, 14, 9, 11];
 
+const NO_TITLE = { total: null, perGame: null };
+const led = (total: number, perGame: number) => ({
+  total: { userId: 'u1', name: 'sprocket', value: total },
+  perGame: { userId: 'u2', name: 'ratchet', value: perGame },
+});
+
 const FULL: StatsDoc = {
   _id: STATS_ID,
   players: 186,
@@ -25,7 +31,23 @@ const FULL: StatsDoc = {
   friendliestBoard: { boardName: 'island_hop', share: 0.8213 },
   deadliestBoard: { boardName: 'death_trap', destroyedPerGame: 7.0833 },
   longestGame: { boardName: 'flag_fry', rounds: 41 },
+  shortestWin: { boardName: 'checkmate', rounds: 3 },
+  bestWinRate: { userId: 'u2', name: 'ratchet', wins: 13, games: 21 },
+  mostFlags: { userId: 'u3', name: 'cog', flags: 143 },
   mostDestroyed: { userId: 'u1', name: 'sprocket', destroyed: 94 },
+  titles: {
+    pushes: led(1143, 4.25),
+    timesPushed: led(118, 3.8),
+    hitsGiven: led(212, 7.5),
+    hitsTaken: led(187, 6),
+    pits: { ...led(31, 0), perGame: null },
+    boardDamage: led(64, 2.4),
+    roundsDown: NO_TITLE,
+    optionCards: led(1, 1),
+    beltTiles: led(340, 12.5),
+    gearTurns: led(41, 1.6),
+    pusherMoves: led(1, 1),
+  },
   weeks: GAMES.map((games, i) => ({ start: Date.UTC(2026, 9, 5) + i * WEEK_MS, games })),
   endings: { flag: 64, lastRobot: 23, nobody: 13 },
   topBoards: [
@@ -90,7 +112,7 @@ describe('StatsCard', () => {
   it('opens on Numbers, and a click shows Trends in its own panel', async () => {
     await show();
     expectShown('Numbers', 'Trends');
-    for (const name of ['Numbers', 'Trends']) {
+    for (const name of ['Numbers', 'Trends', 'Robots']) {
       expect(panel(name)).toHaveAttribute('id', tab(name).getAttribute('aria-controls'));
     }
 
@@ -108,7 +130,10 @@ describe('StatsCard', () => {
     expect(tab('Trends')).toHaveFocus();
 
     await userEvent.keyboard('{ArrowRight}');
-    expectShown('Numbers', 'Trends');
+    expectShown('Robots', 'Trends');
+
+    await userEvent.keyboard('{ArrowRight}');
+    expectShown('Numbers', 'Robots');
   });
 
   describe('Numbers', () => {
@@ -130,13 +155,16 @@ describe('StatsCard', () => {
       ]);
     });
 
-    it('has four records', async () => {
+    it('has seven records', async () => {
       await show();
 
       expect(rows('Records')).toEqual([
         ['Friendliest board', 'Island Hop', '82% of flags touched'],
         ['Deadliest board', 'Death Trap', '7.1 robots lost per game'],
         ['Longest game on', 'Flag Fry', '41 rounds'],
+        ['Shortest flag win on', 'Checkmate', '3 rounds'],
+        ['Best win rate', 'ratchet', '62% of 21 games'],
+        ['Most flags touched', 'cog', '143 flags'],
         ['Most destroyed player', 'sprocket', '94 robots lost'],
       ]);
     });
@@ -149,6 +177,8 @@ describe('StatsCard', () => {
         flags: 1,
         robotsDestroyed: 1,
         longestGame: { boardName: 'flag_fry', rounds: 1 },
+        shortestWin: { boardName: 'checkmate', rounds: 1 },
+        mostFlags: { userId: 'u3', name: 'cog', flags: 1 },
         mostDestroyed: { userId: 'u1', name: 'sprocket', destroyed: 1 },
       });
 
@@ -162,6 +192,9 @@ describe('StatsCard', () => {
       ]);
       expect(rows('Records').slice(2)).toEqual([
         ['Longest game on', 'Flag Fry', '1 round'],
+        ['Shortest flag win on', 'Checkmate', '1 round'],
+        ['Best win rate', 'ratchet', '62% of 21 games'],
+        ['Most flags touched', 'cog', '1 flag'],
         ['Most destroyed player', 'sprocket', '1 robot lost'],
       ]);
     });
@@ -187,12 +220,19 @@ describe('StatsCard', () => {
       ]);
     });
 
-    it('has no row for a longest game or a player that is not there', async () => {
-      await show({ longestGame: null, mostDestroyed: null });
+    it('keeps the row of the best win rate while nobody has enough games', async () => {
+      await show({ bestWinRate: null });
+
+      expect(rows('Records')[4]).toEqual(['Best win rate', '–', 'not enough data']);
+    });
+
+    it('has no row for a game or a player that is not there', async () => {
+      await show({ longestGame: null, shortestWin: null, mostFlags: null, mostDestroyed: null });
 
       expect(rows('Records').map(([label]) => label)).toEqual([
         'Friendliest board',
         'Deadliest board',
+        'Best win rate',
       ]);
     });
 
@@ -200,13 +240,67 @@ describe('StatsCard', () => {
       await Meteor.users.insertAsync({ _id: 'u1', profile: { name: 'cogsworth' } });
       await show();
 
-      expect(rows('Records')[3]).toEqual(['Most destroyed player', 'cogsworth', '94 robots lost']);
+      expect(rows('Records')[6]).toEqual(['Most destroyed player', 'cogsworth', '94 robots lost']);
     });
 
     it('has a name for a board that is gone', async () => {
       await show({ longestGame: { boardName: 'no_such_board', rounds: 41 } });
 
       expect(rows('Records')[2]).toEqual(['Longest game on', 'Board not available', '41 rounds']);
+    });
+  });
+
+  describe('Robots', () => {
+    const titles = () => {
+      const list = within(panel('Robots')).getByRole('list');
+      return within(list)
+        .getAllByRole('listitem')
+        .map((row) => row.textContent);
+    };
+
+    it('opens on the totals', async () => {
+      await show();
+      await userEvent.click(tab('Robots'));
+
+      expect(screen.getByRole('radiogroup', { name: 'Robot titles' })).toBeVisible();
+      expect(screen.getByRole('radio', { name: 'Total' })).toBeChecked();
+      expect(titles()).toEqual([
+        'Biggest bullysprocket1,143 pushes',
+        'Most bulliedsprocket118 times pushed',
+        'Sharpest shootersprocket212 hits',
+        'Favorite targetsprocket187 hits taken',
+        'Pit magnetsprocket31 falls',
+        'Laser spongesprocket64 damage',
+        'Sleepiest robot–not enough data',
+        'Gadget collectorsprocket1 option card',
+        'Easy ridersprocket340 tiles by belt',
+        'Spin doctorsprocket41 spins',
+        'Pushoversprocket1 shove',
+      ]);
+    });
+
+    it('changes every row to the averages, which say who counts in their hover text', async () => {
+      await show();
+      await userEvent.click(tab('Robots'));
+      const perGame = screen.getByRole('radio', { name: 'Per game' });
+      expect(perGame).toHaveAttribute('title', 'Average for players with 5 games or more');
+
+      await userEvent.click(perGame);
+
+      expect(perGame).toBeChecked();
+      expect(titles()).toEqual([
+        'Biggest bullyratchet4.3 pushes',
+        'Most bulliedratchet3.8 times pushed',
+        'Sharpest shooterratchet7.5 hits',
+        'Favorite targetratchet6.0 hits taken',
+        'Pit magnet–not enough data',
+        'Laser spongeratchet2.4 damage',
+        'Sleepiest robot–not enough data',
+        'Gadget collectorratchet1.0 option cards',
+        'Easy riderratchet12.5 tiles by belt',
+        'Spin doctorratchet1.6 spins',
+        'Pushoverratchet1.0 shoves',
+      ]);
     });
   });
 

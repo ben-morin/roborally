@@ -32,7 +32,7 @@ import { Cards } from '../../collections/cards.ts';
 import { Decks } from '../../collections/deck.ts';
 import { Games } from '../../collections/games.ts';
 import { JoinRequests, joinRequestId } from '../../collections/joinRequests.ts';
-import { Players } from '../../collections/players.ts';
+import { newTally, Players } from '../../collections/players.ts';
 import { resumeStalledTurnsAsync, STALL_MS } from '../../server/resume.ts';
 
 // The one random call inside a segment. A replayed deal has to deal the same hands as the
@@ -60,6 +60,8 @@ async function seedRobot(gameId, name, fields) {
     submitted: true,
     cards: COVERED,
     start: { ...fields.position },
+    // In the compared end state, so every crash point also proves that a replay counts once.
+    tally: newTally(),
     ...fields,
   });
 }
@@ -89,6 +91,11 @@ function expectFullTurnEnd(state) {
   expect(state.games[0]).toMatchObject({ gamePhase: GameState.PHASE.PROGRAM, programRound: 2 });
   expect(state.players.map((p) => p.submitted)).toEqual([false, false]);
   expect(state.cards.map((c) => c.handCards.length)).toEqual([8, 7]); // 9 minus damage
+  // The hits are the damage behind those two hands.
+  expect(state.players.map((p) => p.tally)).toEqual([
+    { ...newTally(), pushes: 1, hitsGiven: 2, hitsTaken: 1 },
+    { ...newTally(), timesPushed: 1, hitsGiven: 1, hitsTaken: 2 },
+  ]);
 }
 
 // The same turn in a timed game. The claim that opens the next program phase also arms the
@@ -140,6 +147,7 @@ function expectDeathTurnEnd(state) {
     lives: 2,
     needsRespawn: true,
     position: { x: 1, y: 1 },
+    tally: { pits: 1 },
   });
   expect(state.players[1]).toMatchObject({
     lives: 3,

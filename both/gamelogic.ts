@@ -9,6 +9,12 @@ import { Tile } from './tile.ts';
 // the death happened inside a push chain — `tryToMovePlayer` says why.
 type Cleanup = () => Promise<void>;
 
+// The robot whose card moves the others, and those it has pushed with this card already.
+interface Push {
+  by: Player;
+  pushed: Set<string>;
+}
+
 // One would-be roller move. `rotate` and `step` are only on a move that is actually
 // happening: a stationary player is in the list purely so conflicts can be spotted.
 interface RollerMove {
@@ -91,6 +97,7 @@ async function playCard(player: Player, card: number) {
       let prevMovingSet: Set<string> | null = null;
       let priorBatchTiles = 0;
       let prevStepDied = false;
+      const push: Push = { by: player, pushed: new Set() };
       for (let j = 0; j < totalSteps; j++) {
         const players = await Players.find({ gameId: player.gameId }).fetchAsync();
         const movingSet = await predictMovingSet(players, player, direction);
@@ -102,7 +109,7 @@ async function playCard(player: Player, card: number) {
           }
           priorBatchTiles = 0;
         }
-        prevStepDied = await executeStep(players, player, direction);
+        prevStepDied = await executeStep(players, player, direction, push);
         if (movingSet.size > 0) {
           priorBatchTiles += 1;
         }
@@ -149,6 +156,7 @@ async function executeGears(players: Player[]) {
     const tile = await player.tileAsync();
     if (tile.type === Tile.GEAR) {
       player.rotate(tile.rotate);
+      player.count('gearTurns');
       await player.saveAsync();
     }
   }
@@ -173,6 +181,7 @@ async function executeLasers(players: Player[]) {
   for (const player of players) {
     const tile = await player.tileAsync();
     if (tile.damage > 0) {
+      player.count('boardDamage', tile.damage);
       await player.addDamageAsync(tile.damage);
       await player.chatAsync(`was hit by a laser, total damage: ${player.damage}`);
       await checkRespawnsAndUpdateDb(player);
@@ -200,6 +209,7 @@ async function executeLasers(players: Player[]) {
     }
   }
   for (const victim of victims) {
+    victim.count('hitsTaken');
     await victim.addDamageAsync(1);
     await checkRespawnsAndUpdateDb(victim);
   }
@@ -262,22 +272,28 @@ async function shootRobotLaserAsync(players: Player[], player: Player, victims: 
         `was shot by ${player.name}, Total damage: ${victim.damage + 1}`,
         debug_info
       );
-      await Players.updateAsync(player._id, { $set: { shotDistance } });
       victims.push(victim);
+      player.count('hitsGiven');
       if (player.hasOptionCard('double-barreled_laser')) {
         victims.push(victim);
+        player.count('hitsGiven');
       }
+      await saveShotAsync(player, shotDistance);
       if (!highPower) {
         return victims;
       }
       highPower = false;
     }
   }
-  await Players.updateAsync(player._id, { $set: { shotDistance } });
+  await saveShotAsync(player, shotDistance);
   return victims;
 }
 
-async function executeStep(players: Player[], player: Player, direction: number) {
+async function saveShotAsync({ _id, tally }: Player, shotDistance: number) {
+  await Players.updateAsync(_id, { $set: { shotDistance, ...(tally ? { tally } : {}) } });
+}
+
+async function executeStep(players: Player[], player: Player, direction: number, push: Push) {
   // direction = 1 for step forward, -1 for step backwards. Returns true if
   // anyone died as a result of this step (used by playCard to skip the
   // inter-batch animation pause — the 1s death cleanup has already covered
@@ -298,7 +314,7 @@ async function executeStep(players: Player[], player: Player, direction: number)
       break;
   }
   const cleanups: Cleanup[] = [];
-  await tryToMovePlayer(players, player, step, cleanups);
+  await tryToMovePlayer(players, player, step, cleanups, push);
   for (const cleanup of cleanups) await cleanup();
   return cleanups.length > 0;
 }
@@ -307,7 +323,8 @@ async function tryToMovePlayer(
   players: Player[],
   p: Player,
   step: { x: number; y: number },
-  cleanups: Cleanup[]
+  cleanups: Cleanup[],
+  push?: Push
 ) {
   // cleanups: shared queue threaded through push recursion. When a pushed
   // robot falls off the board / into a void, its 1-second remove delay is
@@ -315,6 +332,8 @@ async function tryToMovePlayer(
   // position update lands before the off-screen teleport — otherwise the
   // pushed robot leaves an empty square that the pusher then slides into a
   // second later.
+  //
+  // push: whose card this is, down the whole chain. None when the board does the moving.
   const board = await p.boardAsync();
   let makeMove = true;
   if (step.x !== 0 || step.y !== 0) {
@@ -332,9 +351,11 @@ async function tryToMovePlayer(
       if (pushedPlayer !== null) {
         console.log(`trying to push player ${pushedPlayer.name}`);
         if (p.hasOptionCard('ramming_gear')) {
+          pushedPlayer.count('hitsTaken');
           await pushedPlayer.addDamageAsync(1);
         }
-        makeMove = await tryToMovePlayer(players, pushedPlayer, step, cleanups);
+        makeMove = await tryToMovePlayer(players, pushedPlayer, step, cleanups, push);
+        if (makeMove && p.hasOptionCard('ramming_gear')) p.count('hitsGiven');
       }
       if (makeMove) {
         console.log(
@@ -345,13 +366,26 @@ async function tryToMovePlayer(
             ',' +
             (p.position.y + step.y)
         );
+        // Before this robot's save, and the card's own robot moves and saves last.
+        const isPushed = push !== undefined && p._id !== push.by._id;
+        if (isPushed) countPush(push, p);
+        // Only the board's own pushers come without a card.
+        if (!push) p.count('pusherMoves');
         p.move(step);
         await checkRespawnsAndUpdateDb(p, cleanups);
+        if (isPushed && p.needsRespawn) push.by.count('pushedOut');
         return true;
       }
     }
   }
   return false;
+}
+
+function countPush({ by, pushed }: Push, robot: Player) {
+  if (pushed.has(robot._id)) return;
+  pushed.add(robot._id);
+  by.count('pushes');
+  robot.count('timesPushed');
 }
 
 function rollerMove(player: Player, tile: Tile, is_moving: boolean): RollerMove {
@@ -406,6 +440,7 @@ async function tryToMovePlayersOnRollers(moves: RollerMove[]) {
       // Not canceled means this came from the moving branch of `rollerMove`, which always
       // sets both; the conflict loop above only ever turns `canceled` on.
       roller_move.player.move(roller_move.step!);
+      roller_move.player.count('beltTiles');
       roller_move.player.rotate(roller_move.rotate!);
       await checkRespawnsAndUpdateDb(roller_move.player);
     }
@@ -491,6 +526,7 @@ async function checkRespawnsAndUpdateDb(player: Player, cleanups?: Cleanup[]) {
       player.damage = 2;
     }
 
+    player.count(!isOnBoard ? 'edges' : isOnVoid ? 'pits' : 'shotDown');
     player.lives--;
     player.needsRespawn = true;
     player.optionalInstantPowerDown = true;

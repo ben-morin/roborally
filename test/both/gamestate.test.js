@@ -8,7 +8,7 @@ import { RESPAWN_SECONDS } from '../../both/clock.ts';
 import { removePlayerAsync } from '../../both/methods/games.ts';
 import { Game, Games } from '../../collections/games.ts';
 import { JoinRequests, joinRequestId } from '../../collections/joinRequests.ts';
-import { Players } from '../../collections/players.ts';
+import { newTally, Players } from '../../collections/players.ts';
 import { Cards } from '../../collections/cards.ts';
 import { Chat } from '../../collections/chat.ts';
 import { Decks } from '../../collections/deck.ts';
@@ -562,6 +562,29 @@ describe('nextPlayPhaseAsync: REVEAL_CARDS', () => {
 
     const poweredDownDoc = await Players.findOneAsync(poweredDown._id);
     expect(poweredDownDoc.cards[2]).toBe(-2); // untouched: not active
+  });
+
+  it.each([
+    ['at the first register', 1, 1],
+    ['and not again at the next', 2, 0],
+  ])('counts a round powered down %s', async (_, playPhaseCount, rounds) => {
+    stubBoard();
+    const game = await insertGame({
+      playPhase: GameState.PLAY_PHASE.REVEAL_CARDS,
+      playPhaseCount,
+    });
+    const up = await insertPlayer(game._id, { tally: newTally() });
+    const down = await insertPlayer(game._id, { powerState: GameLogic.OFF, tally: newTally() });
+    await insertCards(up._id, game._id);
+    await insertCards(down._id, game._id);
+    guardRecursion('nextPlayPhaseAsync');
+
+    const p = GameState.nextPlayPhaseAsync(game._id);
+    await vi.runAllTimersAsync();
+    await p;
+
+    expect((await Players.findOneAsync(up._id)).tally.roundsDown).toBe(0);
+    expect((await Players.findOneAsync(down._id)).tally.roundsDown).toBe(rounds);
   });
 });
 

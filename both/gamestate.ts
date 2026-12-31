@@ -655,6 +655,10 @@ async function playRevealCards(game: Game) {
       console.log('reveal', cardIndex, chosenCards[cardIndex]);
       cards[cardIndex] = chosenCards[cardIndex];
       await Players.updateAsync(player._id, { $set: { cards: cards } });
+    } else if (game.playPhaseCount === 1 && player.isPoweredDown()) {
+      // Here, not at the deal: a robot that was down can still power up while the players program.
+      player.count('roundsDown');
+      await player.saveAsync();
     }
   }
   await GameState.nextPlayPhaseAsync(game._id);

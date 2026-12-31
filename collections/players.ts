@@ -132,6 +132,11 @@ export class Player {
   async saveAsync() {
     return await Players.updateAsync(this._id, { ...this });
   }
+  // In memory, for the save that follows: `saveAsync` writes the whole row, so a `$inc` in the
+  // database would be lost to it. A seat from before the counters has none and gets none.
+  count(counter: keyof Tally, by = 1) {
+    if (this.tally) this.tally[counter] = (this.tally[counter] ?? 0) + by;
+  }
   updateStartPosition() {
     // `Infer` can only make a schema's *top-level* `Optional` keys absent, so the nested
     // `direction` reads as required-but-undefined and the literal has to be asserted.
@@ -260,6 +265,7 @@ export class Player {
       // Guarded by the `optionCards.length` check on the line above.
       const name = optionCards.pop()!;
       this.optionCards[name] = true;
+      this.count('optionCards');
       await Decks.updateAsync({ gameId }, { $set: { optionCards, discardedOptionCards } });
       // Announce the draw: it happens inside the repairs phase with no other visual,
       // so without this line players only discover the card by inspecting the panel.
@@ -336,9 +342,56 @@ const schema = {
   playedCardsCnt: Optional(Number),
   // How far this player's laser reached, for drawing the beam.
   shotDistance: Optional(Number),
+  // What this robot did and suffered in this game, for the site's stats. On this row because the
+  // segment snapshot restores it, so a replayed turn is not counted twice. Absent on a seat from
+  // before the counters: not zero. Null is a counter nobody kept.
+  tally: Optional({
+    // Robots its own card moved, each once per card, and how many of those it destroyed.
+    pushes: AnyOf(Number, Null),
+    pushedOut: AnyOf(Number, Null),
+    // The other side of `pushes`.
+    timesPushed: AnyOf(Number, Null),
+    // Robot lasers and ramming gear. A hit an ablative coat soaks up counts.
+    hitsGiven: AnyOf(Number, Null),
+    hitsTaken: AnyOf(Number, Null),
+    // A double laser is 2.
+    boardDamage: AnyOf(Number, Null),
+    // What the board did to it: tiles carried by belts, turns by gears, moves by its pushers.
+    beltTiles: AnyOf(Number, Null),
+    gearTurns: AnyOf(Number, Null),
+    pusherMoves: AnyOf(Number, Null),
+    // How it was destroyed: in a pit, off the board, or by damage.
+    pits: AnyOf(Number, Null),
+    edges: AnyOf(Number, Null),
+    shotDown: AnyOf(Number, Null),
+    // Rounds played powered down.
+    roundsDown: AnyOf(Number, Null),
+    // Drawn, not held.
+    optionCards: AnyOf(Number, Null),
+  }),
 };
 
 export type PlayerDoc = Doc<typeof schema>;
+export type Tally = NonNullable<PlayerDoc['tally']>;
+
+export function newTally(): Tally {
+  return {
+    pushes: 0,
+    pushedOut: 0,
+    timesPushed: 0,
+    hitsGiven: 0,
+    hitsTaken: 0,
+    boardDamage: 0,
+    beltTiles: 0,
+    gearTurns: 0,
+    pusherMoves: 0,
+    pits: 0,
+    edges: 0,
+    shotDown: 0,
+    roundsDown: 0,
+    optionCards: 0,
+  };
+}
 
 // The fields of a new seat, for `joinGameAsync` in the lobby and a seat taken after the start
 // alike, so the two cannot drift.
@@ -367,6 +420,7 @@ export function newPlayerDoc(
     // Seeded, not left absent: a player is written back as a whole document a dozen
     // times a turn, and the schema requires the key.
     ablativeCoat: null,
+    tally: newTally(),
   };
 }
 

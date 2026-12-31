@@ -21,7 +21,7 @@ import { Chat } from '../../collections/chat.ts';
 import { Games } from '../../collections/games.ts';
 import { Highscores } from '../../collections/highscores.ts';
 import { JoinRequests } from '../../collections/joinRequests.ts';
-import { Players } from '../../collections/players.ts';
+import { newTally, Players } from '../../collections/players.ts';
 import { Stats } from '../../collections/stats.ts';
 import { GameState } from '../../both/gamestate.ts';
 import { markBooted } from '../../server/boot.ts';
@@ -656,6 +656,15 @@ describe('players', () => {
     const players = (await runPublication('players', {}, 'g1')).fetch();
 
     expect(players.map((p) => p.name).sort()).toEqual(['a', 'b']);
+  });
+
+  it('keeps the counters for the stats on the server', async () => {
+    await Players.insertAsync({ gameId: 'g1', name: 'a', tally: newTally() });
+
+    const [player] = (await runPublication('players', {}, 'g1')).fetch();
+
+    expect(player.name).toBe('a');
+    expect(player).not.toHaveProperty('tally');
   });
 
   // Subscribing is what a browser does on /board/:id, and again when it reconnects after a

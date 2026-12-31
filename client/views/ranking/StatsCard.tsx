@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { useSubscribe, useTracker } from 'meteor/react-meteor-data';
 import { BoardBox } from '../../../both/board_box.ts';
 import { Stats, STATS_ID } from '../../../collections/stats.ts';
-import type { StatsDoc } from '../../../collections/stats.ts';
+import type { StatsDoc, TitleCounter } from '../../../collections/stats.ts';
 import {
   barWidths,
   countOf,
@@ -15,17 +15,19 @@ import {
   weekBars,
   weeksSummary,
 } from '../../lib/stats.ts';
+import { RadioGroup } from '../game/RadioGroup.tsx';
 import { PillTabs } from '../layout/PillTabs.tsx';
 import { UserName } from '../users/UserName.tsx';
 
 const TABS = [
   { id: 'numbers', label: 'Numbers', controls: 'stats-numbers' },
   { id: 'trends', label: 'Trends', controls: 'stats-trends' },
+  { id: 'robots', label: 'Robots', controls: 'stats-robots' },
 ];
 
 // The widths below are the card's own, not the window's: the column is narrowest on a tablet.
 const PANELS = '@container mt-5 grid grid-cols-[minmax(0,1fr)]';
-// Both panels share one cell, so the card is always as tall as the taller one and a tab change
+// The panels share one cell, so the card is always as tall as the tallest one and a tab change
 // moves nothing under it. `invisible` also hides a panel from the Tab key and a screen reader.
 const PANEL_SHOWN = 'col-start-1 row-start-1 min-w-0';
 const PANEL_HIDDEN = 'invisible col-start-1 row-start-1 min-w-0';
@@ -53,6 +55,12 @@ const RECORD_DETAIL =
   'shrink-0 text-right text-sm leading-[1.4] text-white/70 @max-[360px]:max-w-25 @max-[280px]:max-w-none @max-[280px]:text-left';
 // One line at every width: the dash beside it leaves the room.
 const RECORD_NO_DATA = 'shrink-0 text-sm leading-[1.4] whitespace-nowrap text-white/70';
+
+// In a narrow card the toggle takes its own line, in the middle.
+const TITLES_HEAD = 'mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-2';
+const TITLES_EYEBROW =
+  'm-0 text-left text-xs font-semibold tracking-[.08em] text-white/70 uppercase @max-[300px]:w-full';
+const TITLES_TOGGLE = 'inline-grid grid-cols-2 rounded-full bg-raised p-1 @max-[300px]:mx-auto';
 
 const CHART = 'rounded-control bg-raised p-3';
 const BARS = 'flex h-[66px] items-end gap-1.5';
@@ -98,13 +106,15 @@ function StatsTabs({ stats }: StatsProps) {
 
   return (
     <>
-      <PillTabs
-        label="Stats views"
-        tabs={TABS}
-        active={shown}
-        onPick={setShown}
-        idPrefix="stats-tab"
-      />
+      <div className="@container">
+        <PillTabs
+          label="Stats views"
+          tabs={TABS}
+          active={shown}
+          onPick={setShown}
+          idPrefix="stats-tab"
+        />
+      </div>
       <div className={PANELS}>
         <div
           role="tabpanel"
@@ -122,13 +132,29 @@ function StatsTabs({ stats }: StatsProps) {
         >
           <Trends stats={stats} />
         </div>
+        <div
+          role="tabpanel"
+          id="stats-robots"
+          aria-labelledby="stats-tab-robots"
+          className={shown === 'robots' ? PANEL_SHOWN : PANEL_HIDDEN}
+        >
+          <RobotTitles stats={stats} />
+        </div>
       </div>
     </>
   );
 }
 
 function Numbers({ stats }: StatsProps) {
-  const { friendliestBoard, deadliestBoard, longestGame, mostDestroyed } = stats;
+  const {
+    friendliestBoard,
+    deadliestBoard,
+    longestGame,
+    shortestWin,
+    bestWinRate,
+    mostFlags,
+    mostDestroyed,
+  } = stats;
 
   return (
     <>
@@ -145,7 +171,7 @@ function Numbers({ stats }: StatsProps) {
       </ul>
       <h4 className={EYEBROW}>Records</h4>
       <ul className={ROWS}>
-        {/* The two board records need more games than the rest, so their rows wait for them. */}
+        {/* The two board records and the win rate need several games, so their rows wait for them. */}
         <BoardRecord
           label="Friendliest board"
           boardName={friendliestBoard?.boardName}
@@ -166,6 +192,29 @@ function Numbers({ stats }: StatsProps) {
             label="Longest game on"
             boardName={longestGame.boardName}
             detail={countOf(longestGame.rounds, 'round', 'rounds')}
+          />
+        )}
+        {shortestWin && (
+          <BoardRecord
+            label="Shortest flag win on"
+            boardName={shortestWin.boardName}
+            detail={countOf(shortestWin.rounds, 'round', 'rounds')}
+          />
+        )}
+        <RecordRow
+          label="Best win rate"
+          name={bestWinRate && <UserName userId={bestWinRate.userId} name={bestWinRate.name} />}
+          detail={
+            bestWinRate
+              ? `${Math.round((bestWinRate.wins / bestWinRate.games) * 100)}% of ${formatCount(bestWinRate.games)} games`
+              : null
+          }
+        />
+        {mostFlags && (
+          <RecordRow
+            label="Most flags touched"
+            name={<UserName userId={mostFlags.userId} name={mostFlags.name} />}
+            detail={countOf(mostFlags.flags, 'flag', 'flags')}
           />
         )}
         {mostDestroyed && (
@@ -232,6 +281,74 @@ function RecordRow({ label, name, detail }: RecordRowProps) {
         <span className={RECORD_DETAIL}>{detail}</span>
       )}
     </li>
+  );
+}
+
+interface RobotTitle {
+  counter: TitleCounter;
+  label: string;
+  one: string;
+  many: string;
+}
+
+const ROBOT_TITLES: RobotTitle[] = [
+  { counter: 'pushes', label: 'Biggest bully', one: 'push', many: 'pushes' },
+  { counter: 'timesPushed', label: 'Most bullied', one: 'time pushed', many: 'times pushed' },
+  { counter: 'hitsGiven', label: 'Sharpest shooter', one: 'hit', many: 'hits' },
+  { counter: 'hitsTaken', label: 'Favorite target', one: 'hit taken', many: 'hits taken' },
+  { counter: 'pits', label: 'Pit magnet', one: 'fall', many: 'falls' },
+  { counter: 'boardDamage', label: 'Laser sponge', one: 'damage', many: 'damage' },
+  { counter: 'roundsDown', label: 'Sleepiest robot', one: 'round asleep', many: 'rounds asleep' },
+  { counter: 'optionCards', label: 'Gadget collector', one: 'option card', many: 'option cards' },
+  { counter: 'beltTiles', label: 'Easy rider', one: 'tile by belt', many: 'tiles by belt' },
+  { counter: 'gearTurns', label: 'Spin doctor', one: 'spin', many: 'spins' },
+  { counter: 'pusherMoves', label: 'Pushover', one: 'shove', many: 'shoves' },
+];
+
+const MEASURES = [
+  { label: 'Total' },
+  { label: 'Per game', title: 'Average for players with 5 games or more' },
+];
+
+function RobotTitles({ stats }: StatsProps) {
+  const [measure, setMeasure] = useState(0);
+  const perGame = measure === 1;
+
+  return (
+    <>
+      <div className={TITLES_HEAD}>
+        <h4 id="stats-titles" className={TITLES_EYEBROW}>
+          Robot titles
+        </h4>
+        <RadioGroup
+          labelledBy="stats-titles"
+          className={TITLES_TOGGLE}
+          choices={MEASURES}
+          checked={measure}
+          onChoose={setMeasure}
+        />
+      </div>
+      <ul className={ROWS}>
+        {ROBOT_TITLES.map(({ counter, label, one, many }) => {
+          // `?.`: a document from the release before has no titles until the server rebuilds it.
+          const leader = stats.titles?.[counter][perGame ? 'perGame' : 'total'];
+          return (
+            <RecordRow
+              key={counter}
+              label={label}
+              name={leader && <UserName userId={leader.userId} name={leader.name} />}
+              detail={
+                leader
+                  ? perGame
+                    ? `${formatAverage(leader.value)} ${many}`
+                    : countOf(leader.value, one, many)
+                  : null
+              }
+            />
+          );
+        })}
+      </ul>
+    </>
   );
 }
 
