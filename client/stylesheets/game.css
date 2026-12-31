@@ -35,6 +35,8 @@
       width: calc(100% + 11px);
       height: 300px;
       overflow: hidden auto;
+      /* ChatBox holds the reader's place itself; the browser's own hold would move it twice. */
+      overflow-anchor: none;
       scrollbar-width: thin;
       scrollbar-color: var(--color-scrollbar) transparent;
       padding: 6px 0;

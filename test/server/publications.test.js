@@ -205,6 +205,37 @@ describe('chat', () => {
     expect(chat.at(-1).message).toBe('m149');
   });
 
+  it('goes by the time of a line, not by its place in the collection', async () => {
+    for (let i = 149; i >= 0; i--) {
+      await Chat.insertAsync({ gameId: 'g1', message: `m${i}`, submitted: i });
+    }
+
+    const chat = (await runPublication('chat', {}, 'g1')).fetch();
+
+    expect(chat[0].message).toBe('m50');
+    expect(chat.at(-1).message).toBe('m149');
+  });
+
+  it.each([
+    ['the last 250', 250, 'm950'],
+    ['the last 25', 25, 'm1175'],
+    ['one at least', -5, 'm1199'],
+    ['a thousand at most', 5000, 'm200'],
+  ])('publishes as many as the reader asks for: %s', async (_name, lines, first) => {
+    for (let i = 0; i < 1200; i++) {
+      await Chat.insertAsync({ gameId: 'g1', message: `m${i}`, submitted: i });
+    }
+
+    const chat = (await runPublication('chat', {}, 'g1', lines)).fetch();
+
+    expect(chat[0].message).toBe(first);
+    expect(chat.at(-1).message).toBe('m1199');
+  });
+
+  it.each([[NaN], [150.5], [Infinity]])('refuses %s lines', async (lines) => {
+    await expect(runPublication('chat', {}, 'g1', lines)).rejects.toMatchObject({ error: 400 });
+  });
+
   it('publishes everything when the game has fewer than a hundred messages', async () => {
     for (let i = 0; i < 3; i++) {
       await Chat.insertAsync({ gameId: 'g1', message: `m${i}`, submitted: i });

@@ -1,5 +1,5 @@
 // The games manager's right-hand panel: one game — its name, what state it is in, a link to
-// its own page, who sits in it and whether they are here, the last few chat lines, which is
+// its own page, who sits in it and whether they are here, its chat, which is
 // where a parked game says why, and the two actions. Each action but Rename asks first; a done one shows nothing, since the
 // list shows the result (the name or pill changes, or the row leaves), and a refusal is a modal
 // as the server worded it. The server checks each one again; what this hides is only what the
@@ -7,12 +7,11 @@
 import { Fragment, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { Link } from 'react-router';
-import { useFind, useSubscribe } from 'meteor/react-meteor-data';
+import { useFind } from 'meteor/react-meteor-data';
 import { GAME_NAME_MAX } from '../../../both/gameName.ts';
 import { GameState } from '../../../both/gamestate.ts';
 import { adminDeleteGame, adminEndGame, adminRenameGame } from '../../../both/methods/admin.ts';
 import { MAX_RESUME_ATTEMPTS } from '../../../collections/games.ts';
-import { Chat } from '../../../collections/chat.ts';
 import { modalAlert, modalConfirm } from '../../helper/modalDialogs.ts';
 import { hasWinner, statusOf } from '../../lib/adminGames.ts';
 import type { AdminGameDoc } from '../../lib/adminGames.ts';
@@ -20,7 +19,8 @@ import { presenceOf } from '../../lib/adminUsers.ts';
 import type { Presence } from '../../lib/adminUsers.ts';
 import { AdminPlayers } from './AdminGames.ts';
 import { AdminUsers } from './AdminUsers.ts';
-import { ChatLines } from '../chat/ChatLines.tsx';
+import { ChatScroller } from '../chat/ChatScroller.tsx';
+import { useChatFeed } from '../chat/useChatFeed.ts';
 import { RelativeTime } from '../layout/RelativeTime.tsx';
 import { paths } from '../routes.ts';
 import { UserName } from '../users/UserName.tsx';
@@ -51,9 +51,9 @@ const INPUT =
   'block h-10 w-full rounded-control border border-white/16 bg-raised px-3 text-sm text-white placeholder:text-muted focus:border-teal max-md:text-base focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal';
 const PRIMARY =
   'mt-4 inline-flex h-10 w-full cursor-pointer items-center justify-center rounded-control border-0 bg-brand px-4 text-sm font-semibold text-white hover:bg-[color-mix(in_srgb,var(--color-brand)_88%,white)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal';
-const CHAT_LINES = 5;
-// The chat panel's message box, without its fixed height.
-const CHAT = 'rounded-control bg-raised py-1.5 text-sm leading-[1.45]';
+const CHAT_LINES = 25;
+// About ten one-row lines.
+const CHAT_HEIGHT = 'h-[276px] overscroll-contain';
 const DANGER =
   'inline-flex h-10 w-full cursor-pointer items-center justify-center rounded-control border-0 bg-danger px-4 text-sm font-semibold text-white hover:bg-[color-mix(in_srgb,var(--color-danger)_88%,white)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal';
 
@@ -71,12 +71,7 @@ export function AdminGameDetail({ game, onDeleted }: AdminGameDetailProps) {
     (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
   );
   const users = useFind(() => AdminUsers.find(), []);
-  useSubscribe('chat', game._id);
-  const lastLines = useFind(
-    () => Chat.find({ gameId: game._id }, { sort: { submitted: -1 }, limit: CHAT_LINES }),
-    [game._id]
-  );
-  const chat = [...lastLines].reverse();
+  const chat = useChatFeed(game._id, CHAT_LINES);
   const running = status === 'live' || status === 'parked';
   const [nameField, setNameField] = useState(game.name);
 
@@ -202,12 +197,14 @@ export function AdminGameDetail({ game, onDeleted }: AdminGameDetailProps) {
       </div>
 
       <div className={SECTION}>
-        <span className={EYEBROW}>Last chat</span>
-        {chat.length === 0 ? (
+        <span className={EYEBROW}>Chat</span>
+        {!chat.loading && chat.lines.length === 0 ? (
           <p className={NOTE}>No chat yet.</p>
         ) : (
-          <div className={CHAT}>
-            <ChatLines lines={chat} />
+          <div className="chat m-0">
+            <div className="messages-well rounded-control bg-raised">
+              <ChatScroller feed={chat} className={CHAT_HEIGHT} />
+            </div>
           </div>
         )}
       </div>

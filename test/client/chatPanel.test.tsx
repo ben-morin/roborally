@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The chat panel: the room's messages and the send form. modalDialogs is mocked so the handler's own decisions are what gets asserted.
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -18,7 +18,11 @@ import { Chat } from '../../collections/chat.ts';
 import { insertGame } from '../helpers/fixtures.js';
 import { loginAs, resetFakeCollections } from '../setup.js';
 import { renderAt, resetRouter, setRoute } from '../helpers/router.tsx';
-import { setSubscriptionsLoading } from '../stubs/react-meteor-data.js';
+import {
+  resetSubscriptions,
+  setSubscriptionsLoading,
+  subscriptions_,
+} from '../stubs/react-meteor-data.js';
 
 const scrollTo = vi.fn();
 
@@ -203,6 +207,140 @@ describe('ChatPanel', () => {
     } finally {
       setSubscriptionsLoading(false);
     }
+  });
+
+  describe('older lines', () => {
+    const size = { scrollHeight: 0, clientHeight: 0 };
+    const real = {
+      scrollHeight: Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight')!,
+      clientHeight: Object.getOwnPropertyDescriptor(Element.prototype, 'clientHeight')!,
+    };
+
+    // jsdom lays nothing out, so the list's sizes are told to it.
+    beforeEach(() => {
+      Object.assign(size, { scrollHeight: 2000, clientHeight: 300 });
+      for (const name of ['scrollHeight', 'clientHeight'] as const) {
+        Object.defineProperty(Element.prototype, name, {
+          configurable: true,
+          get: () => size[name],
+        });
+      }
+      resetSubscriptions();
+    });
+    afterEach(() => {
+      Object.defineProperties(Element.prototype, real);
+      setSubscriptionsLoading(false);
+    });
+
+    const say = async (from: number, to: number, userId = 'ann') => {
+      for (let i = from; i < to; i++) {
+        await Chat.insertAsync({
+          gameId: 'global',
+          message: `line ${i}`,
+          submitted: i,
+          userId,
+          author: userId,
+        });
+      }
+    };
+    const askedFor = () => subscriptions_().at(-1)?.[2];
+
+    async function open(lines: number) {
+      await say(1000, 1000 + lines);
+      // No height yet: the mocked `scrollTo` leaves the list at its top, which would ask at once.
+      size.clientHeight = 0;
+      const view = renderAt(<ChatPanel />);
+      size.clientHeight = 300;
+      const list = view.container.querySelector<HTMLElement>('.messages')!; // Always drawn.
+      const scroll = (top: number) => {
+        list.scrollTop = top;
+        fireEvent.scroll(list);
+      };
+      // The end, where the mocked `scrollTo` did not take it.
+      scroll(1700);
+      scrollTo.mockClear();
+      return { ...view, list, scroll };
+    }
+
+    it('asks for a page more near the top, and not before', async () => {
+      const { scroll } = await open(100);
+      scroll(500);
+      expect(askedFor()).toBe(100);
+
+      scroll(40);
+      expect(askedFor()).toBe(200);
+    });
+
+    it('counts the lines said since the room opened', async () => {
+      const { scroll } = await open(130);
+      scroll(0);
+      expect(askedFor()).toBe(230);
+    });
+
+    it('asks for nothing when the whole room is here', async () => {
+      const { scroll } = await open(99);
+      scroll(0);
+      expect(askedFor()).toBe(100);
+    });
+
+    it('never asks for more than the server sends', async () => {
+      const { scroll } = await open(950);
+      scroll(0);
+      expect(askedFor()).toBe(1000);
+      scroll(500);
+      scroll(0);
+      expect(askedFor()).toBe(1000);
+    });
+
+    it('asks again by itself for a list too short to scroll', async () => {
+      Object.assign(size, { scrollHeight: 300 });
+      await say(0, 100);
+      renderAt(<ChatPanel />);
+      expect(askedFor()).toBe(200);
+    });
+
+    it('keeps the lines on screen while older ones come, then the place', async () => {
+      const { scroll, list, rerender } = await open(100);
+      setSubscriptionsLoading(true);
+      scroll(40);
+      expect(screen.getByText(/line 1099/)).toBeInTheDocument();
+
+      await say(0, 100);
+      size.scrollHeight = 3500;
+      setSubscriptionsLoading(false);
+      rerender(<ChatPanel />);
+
+      expect(list.scrollTop).toBe(1540);
+      expect(scrollTo).not.toHaveBeenCalled();
+      expect(list.textContent!.indexOf('line 0')).toBeLessThan(
+        list.textContent!.indexOf('line 1000')
+      );
+    });
+
+    it('stays put for a new line while the reader is up, but goes to their own', async () => {
+      const { scroll, list, rerender } = await open(100);
+      scroll(500);
+
+      await say(2000, 2001);
+      size.scrollHeight = 2020;
+      rerender(<ChatPanel />);
+      expect(scrollTo).not.toHaveBeenCalled();
+      expect(list.scrollTop).toBe(500);
+
+      await say(2001, 2002, 'me');
+      rerender(<ChatPanel />);
+      expect(scrollTo).toHaveBeenLastCalledWith({ top: 2020, behavior: 'smooth' });
+    });
+
+    it('follows new lines again once the reader is back at the end', async () => {
+      const { scroll, rerender } = await open(100);
+      scroll(500);
+      scroll(1700);
+
+      await say(2000, 2001);
+      rerender(<ChatPanel />);
+      expect(scrollTo).toHaveBeenLastCalledWith({ top: 2000, behavior: 'smooth' });
+    });
   });
 
   describe('posting', () => {

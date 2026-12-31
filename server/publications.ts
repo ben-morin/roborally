@@ -1,4 +1,5 @@
 import { isAdminUser } from '../both/permissions.ts';
+import { CHAT_LINES_MAX, CHAT_PAGE } from '../both/chatMessage.ts';
 import { checkArgs, gameIdOnly } from '../both/schemas/methods.ts';
 import { Cards } from '../collections/cards.ts';
 import { Chat } from '../collections/chat.ts';
@@ -29,11 +30,16 @@ Meteor.publish('game', function (gameId: string) {
   return Games.find({ _id: gameId }, { fields: { segmentSnapshot: 0 } });
 });
 
-Meteor.publish('chat', async function (gameId: string) {
-  checkArgs({ gameId }, gameIdOnly);
+// The room's last `lines` lines. Each reader asks for their own number, more of it on the way
+// up. A skip and not a limit: new lines add to the feed and push no old one out of it.
+Meteor.publish('chat', async function (gameId: string, lines: number = CHAT_PAGE) {
+  checkArgs({ gameId, lines }, { gameId: String, lines: Number });
   if (!this.userId) return this.ready();
-  const size = Math.max(0, (await Chat.find({ gameId }).countAsync()) - 100);
-  return Chat.find({ gameId }, { skip: size });
+  if (!Number.isInteger(lines)) throw new Meteor.Error(400, 'Lines must be a whole number.');
+  const wanted = Math.min(CHAT_LINES_MAX, Math.max(1, lines));
+  const size = Math.max(0, (await Chat.find({ gameId }).countAsync()) - wanted);
+  // Mongo's own order is not always the order the lines were said in.
+  return Chat.find({ gameId }, { sort: { submitted: 1 }, skip: size });
 });
 
 // One of the publications that hand out other people's accounts (with `userNames` and,

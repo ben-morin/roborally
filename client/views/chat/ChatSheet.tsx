@@ -19,7 +19,7 @@ export function ChatSheet({ room, open, onClose }: ChatSheetProps) {
       onClose={onClose}
       actions={<SystemLinesButton />}
     >
-      <ChatBox room={room} fill />
+      <ChatBox room={room} fill shown={open} />
     </Sheet>
   );
 }

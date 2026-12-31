@@ -1,6 +1,6 @@
 // The room's messages and the send form.
 // `ChatPanel` rather than `Chat` because `Chat` is the name of the collection.
-import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 import type { FormEvent } from 'react';
 import { useTracker } from 'meteor/react-meteor-data';
 import { CHAT_MESSAGE_MAX } from '../../../both/chatMessage.ts';
@@ -8,7 +8,7 @@ import { addMessage, chatClosesAt } from '../../../both/methods/chat.ts';
 import { Games } from '../../../collections/games.ts';
 import { modalAlert } from '../../helper/modalDialogs.ts';
 import { useRouteParam } from '../useRouteParam.ts';
-import { ChatLines } from './ChatLines.tsx';
+import { ChatScroller } from './ChatScroller.tsx';
 import { SystemLinesButton } from './SystemLinesButton.tsx';
 import { useSystemLines } from './useSystemLines.ts';
 import { useChatRoom } from './useChatRoom.ts';
@@ -48,11 +48,13 @@ export interface ChatBoxProps {
   room: ChatRoom;
   // Takes the height its flex column gives it, under a heading of the caller's.
   fill?: boolean;
+  // False while the caller hides it: it then goes to each new line and loads no older ones.
+  shown?: boolean;
 }
 
 /** The chat over a feed the caller holds: the board page's corner reads it while closed. */
-export function ChatBox({ room, fill = false }: ChatBoxProps) {
-  const { roomId, loading, lines, draft, setDraft } = room;
+export function ChatBox({ room, fill = false, shown = true }: ChatBoxProps) {
+  const { roomId, loading, lines, loadOlder, draft, setDraft } = room;
   const routeGameId = useRouteParam('_id');
   const [systemShown] = useSystemLines();
   // The site's chat has no system lines, and no button for them.
@@ -65,49 +67,6 @@ export function ChatBox({ room, fill = false }: ChatBoxProps) {
   const userId = useTracker(() => Meteor.userId());
   // `addMessage` refuses a message from this moment on, so the form goes with it.
   const chatClosed = useReached(game && chatClosesAt(game));
-
-  const scroller = useRef<HTMLDivElement>(null);
-  const landed = useRef(false);
-
-  // The room's first landing jumps before paint, and only a line that comes after it glides.
-  useLayoutEffect(() => {
-    const printer = scroller.current;
-    if (loading || !printer) {
-      landed.current = false;
-      return;
-    }
-    printer.scrollTo({
-      top: printer.scrollHeight,
-      behavior: landed.current ? 'smooth' : 'instant',
-    });
-    landed.current = true;
-  }, [messages.length, loading]);
-
-  // A shorter list keeps its top line, which would push the newest ones out of sight.
-  useEffect(() => {
-    const printer = scroller.current;
-    if (!fill || !printer || typeof ResizeObserver === 'undefined') return;
-
-    let atEnd = true;
-    let height = printer.clientHeight;
-    const onScroll = () => {
-      // Already shorter, and not yet moved for it: this says nothing of where the reader was.
-      if (printer.clientHeight !== height) return;
-      atEnd = printer.scrollHeight - printer.clientHeight - printer.scrollTop < 8;
-    };
-    const observer = new ResizeObserver(() => {
-      height = printer.clientHeight;
-      // A hidden list forgets its place; it shows its end when it is back.
-      if (height === 0) atEnd = true;
-      if (atEnd) printer.scrollTo({ top: printer.scrollHeight, behavior: 'instant' });
-    });
-    printer.addEventListener('scroll', onScroll);
-    observer.observe(printer);
-    return () => {
-      printer.removeEventListener('scroll', onScroll);
-      observer.disconnect();
-    };
-  }, [fill]);
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -137,15 +96,14 @@ export function ChatBox({ room, fill = false }: ChatBoxProps) {
         <div
           className={`messages-well rounded-control bg-raised${fill ? ' flex min-h-0 flex-1 flex-col' : ''}`}
         >
-          <div
-            ref={scroller}
-            className={`messages text-sm leading-[1.45]${fill ? ' h-auto min-h-0 flex-1 overscroll-contain' : ''}`}
-          >
-            <div className="messages-lines">
-              {/* The lines arrive in batches, so the room stays empty until they are all in. */}
-              <ChatLines lines={loading ? [] : messages} viewerId={userId} />
-            </div>
-          </div>
+          <ChatScroller
+            feed={{ loading, lines: messages, loadOlder }}
+            className={fill ? 'h-auto min-h-0 flex-1 overscroll-contain' : ''}
+            resizes={fill}
+            shown={shown}
+            filter={systemShown}
+            viewerId={userId}
+          />
         </div>
       </div>
       {chatClosed ? (

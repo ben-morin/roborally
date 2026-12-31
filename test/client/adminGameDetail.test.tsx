@@ -26,7 +26,11 @@ import { Chat } from '../../collections/chat.ts';
 import { Games } from '../../collections/games.ts';
 import { insertGame } from '../helpers/fixtures.js';
 import { loginAs, logout, resetFakeCollections, setSettings } from '../setup.js';
-import { setSubscriptionsLoading } from '../stubs/react-meteor-data.js';
+import {
+  resetSubscriptions,
+  setSubscriptionsLoading,
+  subscriptions_,
+} from '../stubs/react-meteor-data.js';
 
 const MINUTE = 60_000;
 const ADMIN = {
@@ -58,6 +62,9 @@ function game(fields: Partial<AdminGameDoc> = {}): AdminGameDoc {
 
 beforeEach(async () => {
   resetFakeCollections();
+  resetSubscriptions();
+  // jsdom implements no scrolling.
+  Element.prototype.scrollTo = () => {};
   setSubscriptionsLoading(false);
   setSettings({ ADMIN_EMAILS: ['admin@example.com'] });
   logout();
@@ -217,7 +224,7 @@ describe('the game panel', () => {
     expect(screen.getByText('Nobody is seated.')).toBeVisible();
   });
 
-  it("shows the game's last five chat lines, oldest first", async () => {
+  it("asks for the game's last 25 chat lines, and shows them oldest first", async () => {
     for (let i = 1; i <= 7; i++) {
       await Chat.insertAsync({
         gameId: 'g',
@@ -229,10 +236,13 @@ describe('the game panel', () => {
     await Chat.insertAsync({ gameId: 'other', message: 'elsewhere', submitted: Date.now() });
     await openOn(game());
 
-    // The box after the heading; each row's parts read in order, a space between each.
-    const rows = [...screen.getByText('Last chat').nextElementSibling!.children];
+    expect(subscriptions_()).toContainEqual(['chat', 'g', 25]);
+    // Each row's parts read in order, a space between each.
+    const rows = [...document.querySelector('.messages-lines')!.children];
     const parts = (row: Element) => [...row.children].map((part) => part.textContent).join(' ');
     expect(rows.map(parts)).toEqual([
+      '· line 1 9m',
+      '· line 2 8m',
       '· line 3 7m',
       '· line 4 6m',
       '· line 5 5m',

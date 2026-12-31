@@ -167,7 +167,7 @@ export function ChatDock({ phone = false }: ChatDockProps) {
               <ChevronDown size={18} />
             </button>
           </div>
-          <ChatBox room={room} fill />
+          <ChatBox room={room} fill shown={open} />
         </section>
       )}
     </>

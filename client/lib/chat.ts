@@ -37,13 +37,17 @@ export function groupChat<T extends ChatLine>(lines: readonly T[]): T[][] {
   return groups;
 }
 
-/** The players' lines the reader has not seen: no system lines, and none of the reader's own. */
+/**
+ * The players' lines the reader has not seen: no system lines, none of the reader's own, and no
+ * old ones that arrive over the first line seen.
+ */
 export function unreadLines<T extends ChatLine & { _id: string }>(
   lines: readonly T[],
   seen: ReadonlySet<string>,
   viewerId: string | null
 ): T[] {
-  return lines.filter(
-    (line) => line.author !== undefined && line.userId !== viewerId && !seen.has(line._id)
-  );
+  const first = lines.findIndex((line) => seen.has(line._id));
+  return lines
+    .slice(Math.max(0, first))
+    .filter((line) => line.author !== undefined && line.userId !== viewerId && !seen.has(line._id));
 }

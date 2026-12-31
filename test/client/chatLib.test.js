@@ -74,4 +74,12 @@ describe('unreadLines', () => {
 
     expect(unread.map((line) => line._id)).toEqual(['a', 'b']);
   });
+
+  it('leaves out the older lines that arrive over the first one seen', () => {
+    const line = (_id, submitted) => ({ _id, userId: 'ann', author: 'ann', submitted });
+    const lines = [line('older', 0), line('seen', 1), line('new', 2)];
+
+    expect(unreadLines(lines, new Set(['seen']), 'me').map(({ _id }) => _id)).toEqual(['new']);
+    expect(unreadLines(lines, new Set(), 'me')).toHaveLength(3);
+  });
 });
