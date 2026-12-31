@@ -351,6 +351,8 @@ const schema = {
   playedCardsCnt: Optional(Number),
   // How far this player's laser reached, for drawing the beam.
   shotDistance: Optional(Number),
+  // The same for the rear-firing laser. It stays after the card is lost, so read it with the card.
+  rearShotDistance: Optional(Number),
   // True from a death with two option cards or more until one is lost, in the reentry. The loss
   // selects on it, so the player and the clock answering together cannot take two.
   owesOptionCard: Optional(Boolean),

@@ -652,6 +652,47 @@ describe('lasers', () => {
     });
   });
 
+  it('fires a second beam behind a robot with a rear laser, of its own length', async () => {
+    await openBoard({
+      game: checkpoints,
+      player: {
+        direction: GameLogic.UP,
+        position: { x: 1, y: 1 },
+        shotDistance: 1,
+        rearShotDistance: 3,
+        optionCards: { 'rear-firing_laser': true },
+      },
+    });
+
+    renderAt(<Board />);
+
+    const beams = document.querySelectorAll<HTMLElement>('.laser');
+    expect(beams).toHaveLength(2);
+    // The same beams as a robot facing up, and one facing down.
+    for (const [i, direction, shotDistance] of [
+      [0, GameLogic.UP, 1],
+      [1, GameLogic.DOWN, 3],
+    ]) {
+      const { extend } = laserGeometry(
+        { position: { x: 1, y: 1 }, direction, shotDistance },
+        parseInt(document.getElementById('board')!.style.getPropertyValue('--tile-size'))
+      );
+      expect(animate).toHaveBeenCalledWith(beams[i], [{}, extend], expect.anything());
+    }
+  });
+
+  // The length stays on the row after the card is lost.
+  it('fires no rear beam without the card', async () => {
+    await openBoard({
+      game: checkpoints,
+      player: { position: { x: 1, y: 1 }, shotDistance: 1, rearShotDistance: 3 },
+    });
+
+    renderAt(<Board />);
+
+    expect(document.querySelectorAll('.laser')).toHaveLength(1);
+  });
+
   // The game ends inside the checkpoints phase and the game-over write leaves `playPhase`
   // there, so a finished game used to fire on every page load.
   it('draws no beams once the game is over', async () => {

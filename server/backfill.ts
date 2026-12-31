@@ -145,8 +145,9 @@ async function backfillStartedAtAsync() {
 // No chat line told of an option card drawn before this day, so no line then means nothing.
 const OPTION_LINES_SINCE = Date.UTC(2026, 7, 21);
 
-const SHOT = /^(.+) was shot by (.+), Total damage: /;
-const BOARD_LASER = /^(.+) was hit by a laser, total damage: /;
+// Both wordings: a game with no counters can end after the release that changed the words.
+const SHOT = /^(.+) was shot by (.+), (?:Total damage: |\d+% damaged$)/;
+const BOARD_LASER = /^(.+) was hit by a laser, (?:total damage: |\d+% damaged$)/;
 const OPTION_CARD = /^(.+) drew option card /;
 const TALLY_LINES =
   /^Game started|^Server restarted| was shot by | was hit by a laser, | drew option card /;

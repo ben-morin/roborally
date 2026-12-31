@@ -392,9 +392,10 @@ describe('startup backfill', () => {
         game,
         'Game started',
         'bob was shot by ann b. +1, Total damage: 1',
-        'bob was shot by ann b. +1, Total damage: 2',
+        // The later wording, in a game that a release came in the middle of.
+        'bob was shot by ann b. +1, 20% damaged',
         'ann b. +1 was shot by bob, Total damage: 1',
-        'ann b. +1 was hit by a laser, total damage: 2',
+        'ann b. +1 was hit by a laser, 20% damaged',
         'bob drew option card Brakes',
         // Left the game, so only bob's half counts.
         'bob was shot by gone, Total damage: 3'

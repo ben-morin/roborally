@@ -114,6 +114,7 @@ const EXPECTED = {
       'submitted',
       'playedCardsCnt',
       'shotDistance',
+      'rearShotDistance',
       'tally',
       'owesOptionCard',
     ],

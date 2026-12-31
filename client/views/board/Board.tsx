@@ -305,7 +305,7 @@ interface LaserProps {
 }
 
 /**
- * One robot's beam for the checkpoints phase: extends as it mounts, retracts a seventh of
+ * One beam for the checkpoints phase: extends as it mounts, retracts a seventh of
  * the way in, and fires again only if what it is drawn from changes. Mounting is what
  * starts the volley, so a player document changing for another reason during the phase
  * does not restart it.
@@ -343,6 +343,21 @@ function Laser({ index, x, y, direction, shotDistance, tileSize }: LaserProps) {
  */
 function firesThisRound(player: Player): player is Player & { shotDistance: number } {
   return !player.isPoweredDown() && !player.needsRespawn && typeof player.shotDistance === 'number';
+}
+
+/** The robot's beams: the front one, and the one behind it with a rear-firing laser. */
+function beamsOf(player: Player & { shotDistance: number }) {
+  // Set when the game starts, before a robot can be on the board.
+  const direction = player.direction!;
+  const beams = [{ key: player._id, direction, shotDistance: player.shotDistance }];
+  if (player.hasOptionCard('rear-firing_laser') && typeof player.rearShotDistance === 'number') {
+    beams.push({
+      key: `${player._id}-rear`,
+      direction: (direction + 2) % 4,
+      shotDistance: player.rearShotDistance,
+    });
+  }
+  return beams;
 }
 
 /** A tile on offer while the player's robot re-enters the race. */
@@ -664,18 +679,19 @@ export function Board() {
             />
           </div>
         ))}
-        {shooters.map((player, i) => (
-          <Laser
-            key={player._id}
-            index={i}
-            x={player.position.x}
-            y={player.position.y}
-            // Set when the game starts, before a robot can be on the board.
-            direction={player.direction!}
-            shotDistance={player.shotDistance}
-            tileSize={tileSize}
-          />
-        ))}
+        {shooters.flatMap((player, i) =>
+          beamsOf(player).map(({ key, direction, shotDistance }) => (
+            <Laser
+              key={key}
+              index={i}
+              x={player.position.x}
+              y={player.position.y}
+              direction={direction}
+              shotDistance={shotDistance}
+              tileSize={tileSize}
+            />
+          ))
+        )}
         {options.map((option) => (
           <RespawnOption
             key={`${option.x},${option.y},${option.dir ?? ''}`}

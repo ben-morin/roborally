@@ -446,7 +446,7 @@ describe('playCard: falling off the board / into a void', () => {
 
     const messages = (await Chat.find({ gameId: game._id }).fetchAsync()).map((c) => c.message);
     expect(messages).toEqual([
-      `${player.name} died! (lives: 0, damage: 2)`,
+      `${player.name} died! (lives: 0, 20% damaged)`,
       `Player ${player.name} ran out of lives`,
     ]);
   });
@@ -719,6 +719,41 @@ describe('executeLasers', () => {
     expect((await Players.findOneAsync(behind._id)).damage).toBe(1);
   });
 
+  it('keeps the length of the rear beam apart from the front one', async () => {
+    stubBoard();
+    const game = await insertGame();
+    const shooter = await insertPlayer(game._id, {
+      position: { x: 2, y: 0 },
+      direction: GameLogic.RIGHT,
+      optionCards: { 'rear-firing_laser': true },
+    });
+    await insertPlayer(game._id, { position: { x: 3, y: 0 } });
+
+    await GameLogic.executeLasers(await Players.find({ gameId: game._id }).fetchAsync());
+
+    // The robot next to it in front, the edge of the board behind.
+    expect(await Players.findOneAsync(shooter._id)).toMatchObject({
+      shotDistance: 1,
+      rearShotDistance: 2,
+    });
+  });
+
+  // Its own hit saves the whole row after the shot wrote the length.
+  it('keeps the length of the beam of a robot that is shot back', async () => {
+    stubBoard();
+    const game = await insertGame();
+    const a = await insertPlayer(game._id, {
+      position: { x: 0, y: 0 },
+      direction: GameLogic.RIGHT,
+      shotDistance: 5,
+    });
+    await insertPlayer(game._id, { position: { x: 2, y: 0 }, direction: GameLogic.LEFT });
+
+    await GameLogic.executeLasers(await Players.find({ gameId: game._id }).fetchAsync());
+
+    expect(await Players.findOneAsync(a._id)).toMatchObject({ damage: 1, shotDistance: 2 });
+  });
+
   it('a powered-down robot never fires its laser', async () => {
     stubBoard();
     const game = await insertGame();
@@ -928,6 +963,60 @@ describe('a volley and an ablative coat', () => {
     }
   });
 
+  // One line a shot, with the damage the robot really has after it.
+  it.each([
+    ['a plain hit', {}, { damage: 2 }, '30% damaged'],
+    ['a double-barreled hit', { 'double-barreled_laser': true }, { damage: 2 }, '40% damaged'],
+    ['a hit the coat soaks up', {}, { damage: 2, ...coat(null) }, '20% damaged'],
+    [
+      'a double-barreled hit the coat soaks up half of',
+      { 'double-barreled_laser': true },
+      { damage: 2, ...coat(2) },
+      '30% damaged',
+    ],
+  ])('names the damage after %s in the chat', async (_, optionCards, victim, total) => {
+    stubBoard();
+    const [a, b] = await setUp(
+      { name: 'a', position: { x: 0, y: 1 }, direction: GameLogic.RIGHT, optionCards },
+      { name: 'b', position: { x: 3, y: 1 }, direction: GameLogic.UP, ...victim }
+    );
+
+    await play(GameLogic.executeLasers([a, b]));
+
+    const lines = (await Chat.find({ gameId: a.gameId }).fetchAsync()).map((c) => c.message);
+    expect(lines.filter((line) => line.includes('was shot'))).toEqual([
+      `b was shot by a, ${total}`,
+    ]);
+  });
+
+  it('says who shot a robot before it died, and only counts a hit after that', async () => {
+    stubBoard();
+    const right = { direction: GameLogic.RIGHT };
+    const [a, b, c] = await setUp(
+      { name: 'a', position: { x: 0, y: 1 }, ...right },
+      { name: 'b', position: { x: 3, y: 1 }, direction: GameLogic.UP, damage: 9 },
+      { name: 'c', position: { x: 5, y: 1 }, direction: GameLogic.LEFT }
+    );
+
+    await play(GameLogic.executeLasers([a, b, c]));
+
+    const lines = (await Chat.find({ gameId: a.gameId }).fetchAsync()).map((c) => c.message);
+    expect(lines).toEqual(['b was shot by a, 100% damaged', 'b died! (lives: 2, 20% damaged)']);
+    expect(await row(b)).toMatchObject({ lives: 2, damage: 2 });
+    expect((await row(c)).tally.hitsGiven).toBe(1);
+  });
+
+  it('says no more than 100% when a strong board laser goes over it', async () => {
+    const board = stubBoard();
+    board.getTile(1, 1).damage = 3;
+    const [a] = await setUp({ name: 'a', position: { x: 1, y: 1 }, damage: 8 });
+
+    await play(GameLogic.executeLasers([a]));
+
+    const lines = (await Chat.find({ gameId: a.gameId }).fetchAsync()).map((c) => c.message);
+    expect(lines).toContain('a was hit by a laser, 100% damaged');
+  });
+
   it('loses the wear of the coat with the coat, when the robot is destroyed', async () => {
     const board = stubBoard();
     board.getTile(2, 1).type = Tile.VOID;
@@ -979,6 +1068,22 @@ describe('the counters for the stats', () => {
     expect(await counted(a)).toEqual({ pushes: 2 });
     expect(await counted(b)).toEqual({ timesPushed: 1 });
     expect(await counted(c)).toEqual({ timesPushed: 1 });
+  });
+
+  it('counts all six robots pushed in one line', async () => {
+    stubBoard(9, 6);
+    const [a, ...line] = await setUp(
+      ...[1, 2, 3, 4, 5, 6, 7].map((x) => ({
+        name: `r${x}`,
+        position: { x, y: 1 },
+        direction: GameLogic.RIGHT,
+      }))
+    );
+
+    await play(GameLogic.playCard(a, CARD.STEP_FORWARD));
+
+    expect(await counted(a)).toEqual({ pushes: 6 });
+    for (const robot of line) expect(await counted(robot)).toEqual({ timesPushed: 1 });
   });
 
   it('counts a robot once per card, however far it goes, and again for the next card', async () => {

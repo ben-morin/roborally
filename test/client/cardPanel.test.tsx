@@ -275,6 +275,21 @@ describe('the hand and the registers', () => {
     expect([...cards].slice(2).every((el) => el.classList.contains('damage'))).toBe(true);
   });
 
+  it.each([
+    ['ten slots and none lost, undamaged', 0, 10, 0],
+    ['ten slots and one lost, with 1 damage', 1, 9, 1],
+  ])('gives a robot with extra memory %s', async (_, damage, held, lost) => {
+    await seat({
+      player: { damage, optionCards: { extra_memory: true } },
+      cards: { handCards: [...FULL_HAND, 77].slice(0, held) },
+    });
+
+    renderAt(<CardPanel />);
+
+    expect(hand()).toHaveLength(10);
+    expect(document.querySelectorAll('.hand .damage')).toHaveLength(lost);
+  });
+
   // The publication only ever sends this game's document, but the read is filtered on the
   // game anyway: an older game's emptied hand, inserted first so an unfiltered findOne
   // would pick it up, must not render as nine lost slots.

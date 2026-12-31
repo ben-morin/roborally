@@ -18,6 +18,14 @@ interface Push {
   bumped: Set<string>;
 }
 
+// A robot laser that reached a robot. A double-barreled one is a single shot of 2 hits.
+interface Shot {
+  victim: Player;
+  by: Player;
+  hits: number;
+  debugInfo: string;
+}
+
 // One would-be roller move. `rotate` and `step` are only on a move that is actually
 // happening: a stationary player is in the list purely so conflicts can be spotted.
 interface RollerMove {
@@ -178,22 +186,27 @@ async function executePushers(players: Player[]) {
   }
 }
 
+// The chat's words for it, the same as the robot's panel. A strong board laser can pass 10.
+function damaged({ damage }: Player) {
+  return `${Math.min(damage * 10, 100)}% damaged`;
+}
+
 async function executeLasers(players: Player[]) {
-  let victims: Player[] = [];
+  const shots: Shot[] = [];
   const game = players.length > 0 ? await players[0].gameAsync() : null;
   for (const player of players) {
     const tile = await player.tileAsync();
     if (tile.damage > 0) {
       player.count('boardDamage', tile.damage);
       await player.addDamageAsync(tile.damage);
-      await player.chatAsync(`was hit by a laser, total damage: ${player.damage}`);
+      await player.chatAsync(`was hit by a laser, ${damaged(player)}`);
       await checkRespawnsAndUpdateDb(player);
     }
     if (!player.isPoweredDown() && !player.needsRespawn) {
-      victims = await GameLogic.shootRobotLaserAsync(players, player, victims);
+      shots.push(...(await GameLogic.shootRobotLaserAsync(players, player)));
       if (player.hasOptionCard('rear-firing_laser')) {
         player.rotate(2);
-        victims = await GameLogic.shootRobotLaserAsync(players, player, victims);
+        shots.push(...(await GameLogic.shootRobotLaserAsync(players, player, 'rearShotDistance')));
         player.rotate(2);
       }
       if (
@@ -211,11 +224,16 @@ async function executeLasers(players: Player[]) {
       }
     }
   }
-  for (const victim of victims) {
-    // Destroyed by an earlier hit: the damage it comes back with is set already.
+  for (const { victim, by, hits, debugInfo } of shots) {
+    // Destroyed by an earlier shot: the damage it comes back with is set already.
     if (victim.needsRespawn) continue;
-    victim.count('hitsTaken');
-    await victim.addDamageAsync(1);
+    // The hit that destroys it is the last one it takes.
+    for (let hit = 0; hit < hits && victim.damage <= 9; hit++) {
+      victim.count('hitsTaken');
+      await victim.addDamageAsync(1);
+    }
+    // After the damage, because an ablative coat can take some of it.
+    await victim.chatAsync(`was shot by ${by.name}, ${damaged(victim)}`, debugInfo);
     await checkRespawnsAndUpdateDb(victim);
   }
 }
@@ -242,7 +260,12 @@ async function executeRepairs(players: Player[]) {
   }
 }
 
-async function shootRobotLaserAsync(players: Player[], player: Player, victims: Player[]) {
+async function shootRobotLaserAsync(
+  players: Player[],
+  player: Player,
+  distanceField: 'shotDistance' | 'rearShotDistance' = 'shotDistance'
+) {
+  const shots: Shot[] = [];
   const step = { x: 0, y: 0 };
   const board = await player.boardAsync();
   switch (player.direction) {
@@ -272,30 +295,32 @@ async function shootRobotLaserAsync(players: Player[], player: Player, victims: 
     shotDistance++;
     const victim = isPlayerOnTile(players, x, y);
     if (victim) {
-      const debug_info = `Shot: (${player.position.x},${player.position.y}) -> (${x},${y})`;
-      await victim.chatAsync(
-        `was shot by ${player.name}, Total damage: ${victim.damage + 1}`,
-        debug_info
-      );
-      victims.push(victim);
-      player.count('hitsGiven');
-      if (player.hasOptionCard('double-barreled_laser')) {
-        victims.push(victim);
-        player.count('hitsGiven');
-      }
-      await saveShotAsync(player, shotDistance);
+      const hits = player.hasOptionCard('double-barreled_laser') ? 2 : 1;
+      const debugInfo = `Shot: (${player.position.x},${player.position.y}) -> (${x},${y})`;
+      shots.push({ victim, by: player, hits, debugInfo });
+      player.count('hitsGiven', hits);
+      await saveShotAsync(player, distanceField, shotDistance);
       if (!highPower) {
-        return victims;
+        return shots;
       }
       highPower = false;
     }
   }
-  await saveShotAsync(player, shotDistance);
-  return victims;
+  await saveShotAsync(player, distanceField, shotDistance);
+  return shots;
 }
 
-async function saveShotAsync({ _id, tally }: Player, shotDistance: number) {
-  await Players.updateAsync(_id, { $set: { shotDistance, ...(tally ? { tally } : {}) } });
+async function saveShotAsync(
+  player: Player,
+  distanceField: 'shotDistance' | 'rearShotDistance',
+  distance: number
+) {
+  const { _id, tally } = player;
+  // In memory too: a hit later in the volley saves the whole row.
+  player[distanceField] = distance;
+  await Players.updateAsync(_id, {
+    $set: { [distanceField]: distance, ...(tally ? { tally } : {}) },
+  });
 }
 
 async function executeStep(players: Player[], player: Player, direction: number, push: Push) {
@@ -579,7 +604,7 @@ async function checkRespawnsAndUpdateDb(player: Player, cleanups?: Cleanup[]) {
       // overwrote every field another writer had set since it was read, `step` included.
       await Games.updateAsync(player.gameId, { $push: { waitingForRespawn: player._id } });
     }
-    await player.chatAsync(`died! (lives: ${player.lives}, damage: ${player.damage})`);
+    await player.chatAsync(`died! (lives: ${player.lives}, ${damaged(player)})`);
     if (player.lives <= 0) {
       // Said here, at the death, because the winner check runs after every register.
       const game = await player.gameAsync();

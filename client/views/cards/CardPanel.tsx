@@ -291,9 +291,11 @@ export function CardPanel({ seatsLoaded = true, children }: CardPanelProps) {
   const chosen = cardDoc?.chosenCards ?? [];
   const slotIndex = pickedSlot ?? firstEmptySlot(chosen);
   const showCards = game.gamePhase === GameState.PHASE.PROGRAM && !submitted && !isNonPlayer;
-  // The hand always shows nine slots; the ones damage took are drawn as lost.
+  // The hand always shows every slot, nine or ten with extra memory; the ones damage took are
+  // drawn as lost.
   const hand = [...(cardDoc?.handCards ?? [])];
-  while (hand.length < CardLogic._MAX_NUMBER_OF_CARDS) hand.push(CardLogic.DAMAGE);
+  const handSize = CardLogic._MAX_NUMBER_OF_CARDS + (player?.hasOptionCard('extra_memory') ? 1 : 0);
+  while (hand.length < handSize) hand.push(CardLogic.DAMAGE);
   const chosenIds = new Set(chosen.filter((id) => id !== CardLogic.EMPTY));
 
   const onHandClick = (card: UICard) => {
