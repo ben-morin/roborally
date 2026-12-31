@@ -148,7 +148,7 @@ describe('AccountsMenu sign-in', () => {
     await fillCredentials('ben');
     await userEvent.click(submitButton());
 
-    expect(screen.getByRole('alert')).toHaveTextContent('Invalid email');
+    expect(screen.getByRole('alert')).toHaveTextContent('Invalid email.');
     expect(loginWithPassword).not.toHaveBeenCalled();
   });
 
@@ -157,9 +157,7 @@ describe('AccountsMenu sign-in', () => {
     await fillCredentials(EMAIL, '12345');
     await userEvent.click(submitButton());
 
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      'Password must be at least 6 characters long'
-    );
+    expect(screen.getByRole('alert')).toHaveTextContent('Password must be 6+ chars long.');
     expect(loginWithPassword).not.toHaveBeenCalled();
   });
 
@@ -205,7 +203,7 @@ describe('AccountsMenu email verification', () => {
 
     expect(resendVerificationEmail).toHaveBeenCalledWith({ email: EMAIL });
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Verification email sent! Please check your inbox.'
+      'Verification email sent! Check your inbox.'
     );
   });
 
@@ -256,9 +254,7 @@ describe('AccountsMenu sign-up', () => {
     await fillSignUp('ab');
     await userEvent.click(submitButton());
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Username must be 3 to 20 characters long.'
-    );
+    expect(await screen.findByRole('alert')).toHaveTextContent('Username must be 3-20 chars long.');
     expect(createUser).not.toHaveBeenCalled();
   });
 
@@ -324,7 +320,7 @@ describe('AccountsMenu forgot password', () => {
     await forgotForm();
     await userEvent.click(submitButton());
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('Email sent');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Email sent.');
     expect(forgotPassword).toHaveBeenCalledWith(EMAIL);
     expect(submitButton()).toHaveTextContent('Sign in');
   });
@@ -409,7 +405,7 @@ describe('AccountsMenu, logged in', () => {
     await userEvent.click(screen.getByRole('link', { name: 'ben' }));
 
     expect(screen.getByRole('button', { name: 'Edit profile' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Change password' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Account settings' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument();
     expect(screen.queryByLabelText('Email')).not.toBeInTheDocument();
   });
@@ -436,49 +432,154 @@ describe('AccountsMenu, logged in', () => {
   });
 });
 
-describe('AccountsMenu change password', () => {
-  async function changeForm() {
-    await loginAs({ profile: { name: 'ben' } });
-    render(<AccountsMenu />);
-    await userEvent.click(screen.getByRole('link', { name: 'ben' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Change password' }));
-  }
+describe('AccountsMenu account settings', () => {
+  const VERIFY = 'Check your inbox to verify your new email before you sign in again.';
 
-  const fill = async (current: string, next: string) => {
-    await userEvent.type(screen.getByLabelText('Current password'), current);
-    await userEvent.type(screen.getByLabelText('New password'), next);
+  async function accountForm(name = 'ben') {
+    await loginAs({ profile: { name }, emails: [{ address: 'ben@example.com', verified: true }] });
+    render(<AccountsMenu />);
+    await userEvent.click(screen.getByRole('link', { name }));
+    await userEvent.click(screen.getByRole('button', { name: 'Account settings' }));
+  }
+  const fill = async ({ email = '', next = '', current = '' }) => {
+    if (email) {
+      await userEvent.clear(screen.getByLabelText('Email'));
+      await userEvent.type(screen.getByLabelText('Email'), email);
+    }
+    if (next) await userEvent.type(screen.getByLabelText('New password'), next);
+    if (current) await userEvent.type(screen.getByLabelText('Current password'), current);
+  };
+  const save = () => userEvent.click(screen.getByRole('button', { name: 'Save account' }));
+  const expectSaved = async () => {
+    await vi.waitFor(() => expect(currentToast()?.text).toBe('Account saved'));
+    expect(screen.queryByRole('button', { name: 'Save account' })).toBeNull();
   };
 
-  it('refuses a new password under six characters without asking the server', async () => {
-    await changeForm();
-    await fill('old-password', '12345');
-    await userEvent.click(screen.getByRole('button', { name: 'Change password' }));
+  it('opens on the current email, with both password fields empty', async () => {
+    await accountForm();
+    expect(screen.getByLabelText('Email')).toHaveValue('ben@example.com');
+    for (const label of ['New password', 'Current password']) {
+      expect(screen.getByLabelText(label)).toHaveValue('');
+      expect(screen.getByLabelText(label)).toHaveAttribute('type', 'password');
+    }
+  });
 
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      'Password must be at least 6 characters long'
-    );
+  it.each([
+    ['an email with no @', { email: 'benjamin', current: 'secret1' }, 'Invalid email.'],
+    [
+      'a short new password',
+      { next: '12345', current: 'secret1' },
+      'Password must be 6+ chars long.',
+    ],
+    [
+      'a new email with no current password',
+      { email: 'benjamin@example.com' },
+      'Type your current password to save.',
+    ],
+    [
+      'a new password with no current one',
+      { next: 'new-password' },
+      'Type your current password to save.',
+    ],
+  ])('stops before the round trip: %s', async (_, fields, message) => {
+    await accountForm();
+    await fill(fields);
+    await save();
+    expect(screen.getByRole('alert')).toHaveTextContent(message);
+    expect(updateProfile).not.toHaveBeenCalled();
     expect(changePassword).not.toHaveBeenCalled();
   });
 
-  it('changes the password and says so', async () => {
-    await changeForm();
-    await fill('old-password', 'new-password');
-    await userEvent.click(screen.getByRole('button', { name: 'Change password' }));
-
-    expect(changePassword).toHaveBeenCalledWith('old-password', 'new-password');
-    expect(await screen.findByRole('alert')).toHaveTextContent('Password changed');
-    // mode: 'message' — the form is gone and only the line is left.
-    expect(screen.queryByLabelText('New password')).not.toBeInTheDocument();
+  it.each([
+    ['nothing typed', {}],
+    ['only the current password', { current: 'secret1' }],
+    ['the same email in capitals', { email: 'BEN@example.com' }],
+  ])('says that nothing changed, and keeps the form, on a save with %s', async (_, fields) => {
+    await accountForm();
+    await fill(fields);
+    await save();
+    expect(screen.getByRole('alert')).toHaveTextContent(/^Nothing changed\.$/);
+    expect(screen.getByLabelText('New password')).toBeInTheDocument();
+    expect(updateProfile).not.toHaveBeenCalled();
+    expect(changePassword).not.toHaveBeenCalled();
   });
 
-  it('shows the reason the server gave', async () => {
-    vi.mocked(changePassword).mockRejectedValue(new Meteor.Error(403, 'Incorrect password'));
-    await changeForm();
-    await fill('wrong-password', 'new-password');
-    await userEvent.click(screen.getByRole('button', { name: 'Change password' }));
+  it('saves a new password alone', async () => {
+    await accountForm();
+    await fill({ next: 'new-password', current: 'secret1' });
+    await save();
+    await expectSaved();
+    expect(changePassword).toHaveBeenCalledWith('secret1', 'new-password');
+    expect(updateProfile).not.toHaveBeenCalled();
+  });
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('Incorrect password');
-    expect(screen.getByLabelText('New password')).toBeInTheDocument();
+  // The server does not check an unchanged name, so one from before today's rule goes through.
+  it('saves a new email alone, with the name as it is', async () => {
+    await accountForm('be');
+    await fill({ email: 'benjamin@example.com', current: 'secret1' });
+    await save();
+    await expectSaved();
+    expect(updateProfile).toHaveBeenCalledWith({
+      name: 'be',
+      email: 'benjamin@example.com',
+      password: 'secret1',
+    });
+    expect(changePassword).not.toHaveBeenCalled();
+  });
+
+  it('saves both, the email first, and tells the user to verify it', async () => {
+    vi.mocked(updateProfile).mockResolvedValue({ verificationSent: true });
+    await accountForm();
+    await fill({ email: 'benjamin@example.com', next: 'new-password', current: 'secret1' });
+    await save();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(`Account saved. ${VERIFY}`);
+    expect(changePassword).toHaveBeenCalledWith('secret1', 'new-password');
+    const [emailCall] = vi.mocked(updateProfile).mock.invocationCallOrder;
+    const [passwordCall] = vi.mocked(changePassword).mock.invocationCallOrder;
+    expect(emailCall).toBeLessThan(passwordCall);
+    expect(currentToast()).toBeNull();
+    expect(screen.queryByLabelText('Email')).not.toBeInTheDocument();
+  });
+
+  it('leaves the password alone when the email is refused, and keeps the form', async () => {
+    vi.mocked(updateProfile).mockRejectedValue(new Meteor.Error(403, 'Incorrect password'));
+    await accountForm();
+    await fill({ email: 'benjamin@example.com', next: 'new-password', current: 'wrong-one' });
+    await save();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^Incorrect password\.$/);
+    expect(changePassword).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('New password')).toHaveValue('new-password');
+  });
+
+  it("shows the server's refusal of the password alone", async () => {
+    vi.mocked(changePassword).mockRejectedValue(new Meteor.Error(403, 'Incorrect password'));
+    await accountForm();
+    await fill({ next: 'new-password', current: 'wrong-one' });
+    await save();
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^Incorrect password\.$/);
+  });
+
+  it.each([
+    [false, 'Your new email is saved. Your password did not change: Too bad.'],
+    [true, `Your new email is saved. ${VERIFY} Your password did not change: Too bad.`],
+  ])('says so when only the email was saved (to verify: %s)', async (verificationSent, message) => {
+    vi.mocked(updateProfile).mockResolvedValue({ verificationSent });
+    vi.mocked(changePassword).mockRejectedValue(new Meteor.Error(400, 'Too bad.'));
+    await accountForm();
+    await fill({ email: 'benjamin@example.com', next: 'new-password', current: 'secret1' });
+    await save();
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(currentToast()).toBeNull();
+  });
+
+  it('goes back to the menu on Cancel', async () => {
+    await accountForm();
+    await fill({ email: 'benjamin@example.com' });
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', { name: 'Account settings' })).toBeInTheDocument();
+    expect(updateProfile).not.toHaveBeenCalled();
   });
 });
 
@@ -508,24 +609,14 @@ describe('AccountsMenu edit profile', () => {
   };
   const save = () => userEvent.click(screen.getByRole('button', { name: 'Save profile' }));
 
-  it('opens on the current username and email, with no password field', async () => {
+  it('opens on the current username, with nothing that needs a password', async () => {
     await profileForm();
 
     expect(screen.getByLabelText('Username')).toHaveValue('ben');
     expect(screen.getByLabelText('Username')).toHaveAttribute('maxlength', '20');
-    expect(screen.getByLabelText('Email')).toHaveValue('ben@example.com');
+    expect(screen.queryByLabelText('Email')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Current password')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
-  });
-
-  it('asks for the password only while the email differs, ignoring case', async () => {
-    await profileForm();
-
-    await retype('Email', 'benjamin@example.com');
-    expect(screen.getByLabelText('Current password')).toHaveAttribute('type', 'password');
-
-    await retype('Email', 'BEN@example.com');
-    expect(screen.queryByLabelText('Current password')).not.toBeInTheDocument();
   });
 
   it('saves a rename and says so', async () => {
@@ -542,49 +633,12 @@ describe('AccountsMenu edit profile', () => {
     expect(screen.queryByLabelText('Username')).not.toBeInTheDocument();
   });
 
-  it('saves a new email with the password, and tells the user to verify it', async () => {
-    vi.mocked(updateProfile).mockResolvedValue({ verificationSent: true });
-    await profileForm();
-    await retype('Email', 'benjamin@example.com');
-    await userEvent.type(screen.getByLabelText('Current password'), 'secret1');
-    await save();
-
-    expect(updateProfile).toHaveBeenCalledWith({
-      name: 'ben',
-      email: 'benjamin@example.com',
-      password: 'secret1',
-    });
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Profile saved. Check your inbox to verify your new email before you sign in again.'
-    );
-    expect(currentToast()).toBeNull();
-  });
-
-  it('stops before the round trip: a bad new username, a new email with no password', async () => {
+  it('stops a bad new username before the round trip', async () => {
     await profileForm();
     await retype('Username', 'ab');
     await save();
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      'Username must be 3 to 20 characters long.'
-    );
-
-    await retype('Username', 'ben');
-    await retype('Email', 'benjamin@example.com');
-    await save();
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      'Type your current password to change your email.'
-    );
+    expect(screen.getByRole('alert')).toHaveTextContent('Username must be 3-20 chars long.');
     expect(updateProfile).not.toHaveBeenCalled();
-  });
-
-  // The server does not check an unchanged name; neither does the form.
-  it('lets an old short username through when only the email changes', async () => {
-    await profileForm({ ...BEN, profile: { name: 'be' } });
-    await retype('Email', 'benjamin@example.com');
-    await userEvent.type(screen.getByLabelText('Current password'), 'secret1');
-    await save();
-
-    expect(updateProfile).toHaveBeenCalledWith(expect.objectContaining({ name: 'be' }));
   });
 
   it("shows the server's refusal and keeps the form", async () => {
@@ -632,7 +686,7 @@ describe('AccountsMenu edit profile, your robot', () => {
   };
   const save = () => userEvent.click(screen.getByRole('button', { name: 'Save profile' }));
 
-  it('offers the four shapes under Email, the stored one checked', async () => {
+  it('offers the four shapes under Username, the stored one checked', async () => {
     await profileForm('drop');
 
     expect(
@@ -648,19 +702,8 @@ describe('AccountsMenu edit profile, your robot', () => {
     expect(shape('Drop').querySelector('img')).toHaveAttribute('src', '/robots/drop/robot_4.svg');
     const follows = (a: Element, b: Element) =>
       !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(follows(screen.getByLabelText('Email'), group())).toBe(true);
+    expect(follows(screen.getByLabelText('Username'), group())).toBe(true);
     expect(follows(group(), screen.getByRole('button', { name: 'Save profile' }))).toBe(true);
-  });
-
-  it('comes after Current password while that field shows', async () => {
-    await profileForm();
-    await userEvent.clear(screen.getByLabelText('Email'));
-    await userEvent.type(screen.getByLabelText('Email'), 'benjamin@example.com');
-
-    const password = screen.getByLabelText('Current password');
-    expect(
-      password.compareDocumentPosition(group()) & Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy();
   });
 
   it.each([
@@ -722,26 +765,6 @@ describe('AccountsMenu edit profile, your robot', () => {
     }
   });
 
-  it('saves a new email and a new shape, and still tells the user to verify the email', async () => {
-    vi.mocked(updateProfile).mockResolvedValue({ verificationSent: true });
-    await profileForm();
-    await userEvent.clear(screen.getByLabelText('Email'));
-    await userEvent.type(screen.getByLabelText('Email'), 'benjamin@example.com');
-    await userEvent.type(screen.getByLabelText('Current password'), 'secret1');
-    await userEvent.click(shape('Dart'));
-    await save();
-
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Profile saved. Check your inbox to verify your new email before you sign in again.'
-    );
-    expect(updateProfile).toHaveBeenCalledWith({
-      name: 'ben',
-      email: 'benjamin@example.com',
-      password: 'secret1',
-    });
-    expect(setRobotShape).toHaveBeenCalledWith({ shape: 'dart' });
-  });
-
   it.each([
     ['no shape', undefined],
     ['a shape this release does not know', 'tank'],
@@ -794,9 +817,7 @@ describe('AccountsMenu edit profile, your robot', () => {
     await userEvent.click(shape('Dart'));
     await save();
 
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      'Username must be 3 to 20 characters long.'
-    );
+    expect(screen.getByRole('alert')).toHaveTextContent('Username must be 3-20 chars long.');
     expect(setRobotShape).not.toHaveBeenCalled();
     expect(updateProfile).not.toHaveBeenCalled();
   });
@@ -833,9 +854,7 @@ describe('ResetPasswordDialog', () => {
     await userEvent.type(screen.getByLabelText('New password'), '12345');
     await userEvent.click(screen.getByRole('button', { name: 'Set password' }));
 
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      'Password must be at least 6 characters long'
-    );
+    expect(screen.getByRole('alert')).toHaveTextContent('Password must be 6+ chars long.');
     expect(resetPassword).not.toHaveBeenCalled();
   });
 

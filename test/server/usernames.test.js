@@ -58,7 +58,7 @@ describe('checkNameAsync', () => {
   it('refuses the wrong shape with 400 and the shape rule message', async () => {
     await expect(checkNameAsync('ab')).rejects.toMatchObject({
       error: 400,
-      reason: 'Username must be 3 to 20 characters long.',
+      reason: 'Username must be 3-20 chars long.',
     });
     await expect(checkNameAsync('nobody')).rejects.toMatchObject({ error: 400 });
     await expect(checkNameAsync('Ann\u200B')).rejects.toMatchObject({

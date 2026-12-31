@@ -46,9 +46,8 @@ import type { Notice, ResetRequest } from './accountsApi.ts';
 
 const ACCOUNT_CREATED =
   'Account created! Please check your inbox and verify your email before logging in.';
-const PROFILE_SAVED_VERIFY =
-  'Profile saved. Check your inbox to verify your new email before you sign in again.';
-const NEEDS_PASSWORD = 'Type your current password to change your email.';
+const VERIFY_NEW_EMAIL = 'Check your inbox to verify your new email before you sign in again.';
+const NEEDS_PASSWORD = 'Type your current password to save.';
 
 // The panel sits in the navbar's uppercase display-font list, so it resets all of that.
 // It scrolls by itself: the navbar is fixed, so the page cannot bring a cut-off end into view.
@@ -57,7 +56,7 @@ const PANEL =
 const LABEL = 'mb-2 block text-xs font-semibold tracking-[.08em] text-muted uppercase';
 // 16px letters on a phone: iOS zooms the page into a field with smaller ones.
 const INPUT =
-  'block h-9 w-full rounded-control border border-white/16 bg-raised px-2.5 text-sm text-white placeholder:text-muted focus:border-teal max-md:text-base';
+  'block h-9 w-full rounded-control border border-white/16 bg-raised px-2.5 text-sm text-white placeholder:text-muted/50 focus:border-teal max-md:text-base';
 const TOAST_TRACK = 'grid w-full grid-cols-4 gap-1 rounded-full bg-raised p-1';
 const TOAST_RADIOS = CHAT_TOAST_CHOICES.map((seconds) => ({
   label: seconds === 0 ? 'Off' : `${seconds}s`,
@@ -85,13 +84,13 @@ interface PanelProps {
 }
 
 // Above the buttons and centred. Every panel state renders it in that one spot rather than the
-// container doing it once.
+// container doing it once. Balanced, so a long message never ends on a line of one word.
 function Messages({ panel }: { panel: Panel }) {
   if (!panel.error && !panel.info) return null;
   return (
     <div
       role="alert"
-      className={`mt-3 text-center text-sm ${panel.error ? 'text-error' : 'text-teal'}`}
+      className={`mt-3 text-center text-sm text-balance ${panel.error ? 'text-error' : 'text-teal'}`}
     >
       {panel.error ?? panel.info}
     </div>
@@ -160,7 +159,7 @@ function SignInPanel({ panel, dispatch }: PanelProps) {
       }
       await forgotPassword(email);
       dispatch({ type: 'mode', mode: 'signIn' });
-      dispatch({ type: 'info', message: 'Email sent' });
+      dispatch({ type: 'info', message: 'Email sent.' });
     } catch (error) {
       dispatch({ type: 'error', ...describeError(error) });
     }
@@ -173,7 +172,7 @@ function SignInPanel({ panel, dispatch }: PanelProps) {
     }
     try {
       await resendVerificationEmail({ email });
-      dispatch({ type: 'info', message: 'Verification email sent! Please check your inbox.' });
+      dispatch({ type: 'info', message: 'Verification email sent! Check your inbox.' });
     } catch (error) {
       // The message only, so the button survives its own failure: a Resend that could not
       // be sent is the moment the user most needs the button still there.
@@ -290,23 +289,18 @@ function SignInPanel({ panel, dispatch }: PanelProps) {
   );
 }
 
-// Edit profile: the Change password form's shape, with the username, the email, the robot, the
-// chat pop-ups and the dark or light look. The password field appears only while the email differs from the stored one, since
-// only a new address needs it. The server checks everything again; this only spares a round
-// trip.
+// Edit profile: who the player is in a game, and how the site looks to them. Nothing here needs
+// the password; what does is in Account settings.
 function EditProfileForm({ panel, dispatch }: PanelProps) {
   const user = useTracker(() => Meteor.user());
   // What the server compares against: an unchanged name is not checked again there, so a
-  // name from before today's rule never blocks an email change — and not here either.
+  // name from before today's rule never blocks the rest — and not here either.
   const storedName = user?.profile?.name;
-  const storedEmail = user?.emails?.[0]?.address ?? '';
   // The shape the account draws as where players choose: Plow with none, or with one a later
   // release dropped.
   const storedShape = user?.profile?.robotShape;
   const savedShape = isRobotShape(storedShape) ? storedShape : DEFAULT_SHAPE;
   const [username, setUsername] = useState(user ? getUsername(user) : '');
-  const [email, setEmail] = useState(storedEmail);
-  const [password, setPassword] = useState('');
   const [shape, setShape] = useState<RobotShape | ''>(savedShape);
   const shapeLabelId = useId();
   const savedSeconds = chatToastSecondsFor(user?.chatToastSeconds);
@@ -321,24 +315,20 @@ function EditProfileForm({ panel, dispatch }: PanelProps) {
     return () => previewAppearance(null);
   }, [look]);
   const nameChanged = username.trim() !== storedName;
-  const emailChanged = email.trim().toLowerCase() !== storedEmail.toLowerCase();
 
   const save = async () => {
-    const invalid =
-      (nameChanged ? validateUsername(username) : null) ??
-      (emailChanged ? validateEmail(email) : null) ??
-      (emailChanged && !password ? NEEDS_PASSWORD : null);
+    const invalid = nameChanged ? validateUsername(username) : null;
     if (invalid) {
       dispatch({ type: 'error', message: invalid });
       return;
     }
     try {
-      // Only for a new name or email: it is rate limited, as a way to guess a password, and a
-      // robot alone must not spend that.
-      const { verificationSent } =
-        nameChanged || emailChanged
-          ? await updateProfile({ name: username, email, password: emailChanged ? password : '' })
-          : { verificationSent: false };
+      // Only for a new name: it is rate limited, as a way to guess a password, and a robot
+      // alone must not spend that.
+      if (nameChanged) {
+        const email = user?.emails?.[0]?.address ?? '';
+        await updateProfile({ name: username, email, password: '' });
+      }
       if (shape !== savedShape) await setRobotShape({ shape });
       if (seconds !== savedSeconds) await setChatToastSeconds({ seconds });
       if (look !== savedLook) {
@@ -346,14 +336,8 @@ function EditProfileForm({ panel, dispatch }: PanelProps) {
         // Before the form closes, or the old look could show until the account's answer is read.
         keepAppearance(look);
       }
-      if (!verificationSent) {
-        dispatch({ type: 'close' });
-        showToast('Profile saved');
-        return;
-      }
-      // Something to do, so it stays until the user closes it.
-      dispatch({ type: 'mode', mode: 'message' });
-      dispatch({ type: 'info', message: PROFILE_SAVED_VERIFY });
+      dispatch({ type: 'close' });
+      showToast('Profile saved');
     } catch (error) {
       dispatch({ type: 'error', message: describeError(error).message });
     }
@@ -381,34 +365,6 @@ function EditProfileForm({ panel, dispatch }: PanelProps) {
           onChange={(event) => setUsername(event.target.value)}
         />
       </div>
-      <div className="mb-3">
-        <label className={LABEL} htmlFor="login-profile-email">
-          Email
-        </label>
-        <input
-          id="login-profile-email"
-          className={INPUT}
-          type="email"
-          autoComplete="email"
-          value={email}
-          onChange={(event) => setEmail(event.target.value)}
-        />
-      </div>
-      {emailChanged && (
-        <div className="mb-3">
-          <label className={LABEL} htmlFor="login-profile-password">
-            Current password
-          </label>
-          <input
-            id="login-profile-password"
-            className={INPUT}
-            type="password"
-            autoComplete="current-password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-          />
-        </div>
-      )}
       <div className="mb-4" title="For games with Robots set to Player profile.">
         <span id={shapeLabelId} className={LABEL}>
           Your robot
@@ -455,79 +411,122 @@ function EditProfileForm({ panel, dispatch }: PanelProps) {
   );
 }
 
-function UserMenu({ panel, dispatch }: PanelProps) {
-  const [oldPassword, setOldPassword] = useState('');
+// Account settings: what the user signs in with. Both changes need the current password, so the
+// one field serves them. The server checks everything again; this only spares a round trip.
+function AccountSettingsForm({ panel, dispatch }: PanelProps) {
+  const user = useTracker(() => Meteor.user());
+  const storedEmail = user?.emails?.[0]?.address ?? '';
+  const [email, setEmail] = useState(storedEmail);
   const [newPassword, setNewPassword] = useState('');
+  const [password, setPassword] = useState('');
+  const emailChanged = email.trim().toLowerCase() !== storedEmail.toLowerCase();
 
-  const change = async () => {
-    const invalid = validatePassword(newPassword);
+  const save = async () => {
+    const invalid =
+      (emailChanged || newPassword ? null : 'Nothing changed.') ??
+      (emailChanged ? validateEmail(email) : null) ??
+      (newPassword ? validatePassword(newPassword) : null) ??
+      (password ? null : NEEDS_PASSWORD);
     if (invalid) {
       dispatch({ type: 'error', message: invalid });
       return;
     }
+    // What to say before the reason when only the first of the two calls went through.
+    let emailSaved = '';
     try {
-      await changePassword(oldPassword, newPassword);
+      let verify = false;
+      // The email first: more can refuse it, and then the password is still the old one too.
+      if (emailChanged) {
+        const name = user ? getUsername(user) : '';
+        verify = (await updateProfile({ name, email, password })).verificationSent;
+        emailSaved = `Your new email is saved. ${verify ? `${VERIFY_NEW_EMAIL} ` : ''}Your password did not change: `;
+      }
+      if (newPassword) await changePassword(password, newPassword);
+      if (!verify) {
+        dispatch({ type: 'close' });
+        showToast('Account saved');
+        return;
+      }
+      // Something to do, so it stays until the user closes it.
       dispatch({ type: 'mode', mode: 'message' });
-      dispatch({ type: 'info', message: 'Password changed' });
+      dispatch({ type: 'info', message: `Account saved. ${VERIFY_NEW_EMAIL}` });
     } catch (error) {
-      dispatch({ type: 'error', message: describeError(error).message });
+      dispatch({ type: 'error', message: emailSaved + describeError(error).message });
     }
   };
 
+  return (
+    <form
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save();
+      }}
+    >
+      <div className="mb-3">
+        <label className={LABEL} htmlFor="login-account-email">
+          Email
+        </label>
+        <input
+          id="login-account-email"
+          className={INPUT}
+          type="email"
+          autoComplete="email"
+          value={email}
+          onChange={(event) => setEmail(event.target.value)}
+        />
+      </div>
+      <div className="mb-3">
+        <label className={LABEL} htmlFor="login-new-password">
+          New password
+        </label>
+        <input
+          id="login-new-password"
+          className={INPUT}
+          type="password"
+          autoComplete="new-password"
+          placeholder="Blank to keep current password"
+          value={newPassword}
+          onChange={(event) => setNewPassword(event.target.value)}
+        />
+      </div>
+      <div className="mb-3">
+        <label className={LABEL} htmlFor="login-old-password">
+          Current password
+        </label>
+        <input
+          id="login-old-password"
+          className={INPUT}
+          type="password"
+          autoComplete="current-password"
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+        />
+      </div>
+      <Messages panel={panel} />
+      <button type="submit" className={`${PRIMARY} mt-3`}>
+        Save account
+      </button>
+      <button
+        type="button"
+        className={`${GHOST} mt-2`}
+        onClick={() => dispatch({ type: 'mode', mode: 'menu' })}
+      >
+        Cancel
+      </button>
+    </form>
+  );
+}
+
+function UserMenu({ panel, dispatch }: PanelProps) {
   // The message-only flow: the panel is down to that one line, and the way out of it is
   // closing the panel.
   if (panel.mode === 'message') return <Messages panel={panel} />;
 
   if (panel.mode === 'editProfile') return <EditProfileForm panel={panel} dispatch={dispatch} />;
 
-  if (panel.mode === 'changePassword') {
-    return (
-      <form
-        noValidate
-        onSubmit={(event) => {
-          event.preventDefault();
-          void change();
-        }}
-      >
-        <div className="mb-3">
-          <label className={LABEL} htmlFor="login-old-password">
-            Current password
-          </label>
-          <input
-            id="login-old-password"
-            className={INPUT}
-            type="password"
-            autoComplete="current-password"
-            value={oldPassword}
-            onChange={(event) => setOldPassword(event.target.value)}
-          />
-        </div>
-        <div className="mb-3">
-          <label className={LABEL} htmlFor="login-new-password">
-            New password
-          </label>
-          <input
-            id="login-new-password"
-            className={INPUT}
-            type="password"
-            autoComplete="new-password"
-            value={newPassword}
-            onChange={(event) => setNewPassword(event.target.value)}
-          />
-        </div>
-        <Messages panel={panel} />
-        <button type="submit" className={`${PRIMARY} mt-3`}>
-          Change password
-        </button>
-        <button
-          type="button"
-          className={`${GHOST} mt-2`}
-          onClick={() => dispatch({ type: 'mode', mode: 'menu' })}
-        >
-          Cancel
-        </button>
-      </form>
-    );
+  if (panel.mode === 'accountSettings') {
+    return <AccountSettingsForm panel={panel} dispatch={dispatch} />;
   }
 
   return (
@@ -543,9 +542,9 @@ function UserMenu({ panel, dispatch }: PanelProps) {
       <button
         type="button"
         className={`${GHOST} mt-2`}
-        onClick={() => dispatch({ type: 'mode', mode: 'changePassword' })}
+        onClick={() => dispatch({ type: 'mode', mode: 'accountSettings' })}
       >
-        Change password
+        Account settings
       </button>
       <button type="button" className={`${PRIMARY} mt-2`} onClick={() => void logout()}>
         Sign out
@@ -626,7 +625,7 @@ function ResetPasswordDialog({ request }: { request: ResetRequest }) {
           onChange={(event) => setPassword(event.target.value)}
         />
         {error && (
-          <div role="alert" className="mt-3 text-sm text-error">
+          <div role="alert" className="mt-3 text-sm text-balance text-error">
             {error}
           </div>
         )}
@@ -650,7 +649,7 @@ function NoticeDialog({ state, user }: { state: Notice; user: Meteor.User | null
           <p className="mb-5">You are now logged in as: {user ? getUsername(user) : ''}</p>
         </>
       ) : (
-        <p role="alert" className="mb-5 text-error">
+        <p role="alert" className="mb-5 text-balance text-error">
           {state.kind === 'error' && state.message}
         </p>
       )}

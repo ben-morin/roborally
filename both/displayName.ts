@@ -21,7 +21,7 @@ export function nameProblem(name: string): string | null {
   const trimmed = name.trim();
   if (!trimmed) return 'Username is required.';
   if (trimmed.length < NAME_MIN || trimmed.length > NAME_MAX) {
-    return `Username must be ${NAME_MIN} to ${NAME_MAX} characters long.`;
+    return `Username must be ${NAME_MIN}-${NAME_MAX} chars long.`;
   }
   if (!NAME_CHARS.test(trimmed)) {
     return "Username can only use letters A–Z, digits, spaces, and _ - . ! ? ' + # & * ~ =";

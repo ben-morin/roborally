@@ -19,8 +19,8 @@ describe('validateEmail', () => {
   });
 
   it('rejects an address with no @', () => {
-    expect(validateEmail('ben')).toBe('Invalid email');
-    expect(validateEmail('')).toBe('Invalid email');
+    expect(validateEmail('ben')).toBe('Invalid email.');
+    expect(validateEmail('')).toBe('Invalid email.');
   });
 });
 
@@ -28,7 +28,7 @@ describe('validateUsername', () => {
   // The server's own shape rule; that it is free is the server's to say.
   it('passes 3 to 20 characters and refuses the rest, in the server wording', () => {
     expect(validateUsername('Ben')).toBeNull();
-    expect(validateUsername('ab')).toBe('Username must be 3 to 20 characters long.');
+    expect(validateUsername('ab')).toBe('Username must be 3-20 chars long.');
     expect(validateUsername('   ')).toBe('Username is required.');
     expect(validateUsername('Nobody')).toBe('That username is reserved.');
   });
@@ -41,15 +41,23 @@ describe('validatePassword', () => {
   });
 
   it('rejects anything shorter', () => {
-    expect(validatePassword('12345')).toBe('Password must be at least 6 characters long');
-    expect(validatePassword('')).toBe('Password must be at least 6 characters long');
+    expect(validatePassword('12345')).toBe('Password must be 6+ chars long.');
+    expect(validatePassword('')).toBe('Password must be 6+ chars long.');
   });
 });
 
 describe('describeError', () => {
+  it.each([
+    ['User not found', 'User not found.'],
+    ['Email already exists.', 'Email already exists.'],
+    ['Game id not found!', 'Game id not found!'],
+  ])('ends every message as a sentence: %s', (reason, message) => {
+    expect(describeError(new Meteor.Error(403, reason)).message).toBe(message);
+  });
+
   it('reads reason off a Meteor.Error', () => {
     expect(describeError(new Meteor.Error(403, 'Incorrect password'))).toEqual({
-      message: 'Incorrect password',
+      message: 'Incorrect password.',
       needsEmailVerification: false,
     });
   });
@@ -57,14 +65,14 @@ describe('describeError', () => {
   it('flags the one code the UI reacts to', () => {
     const error = new Meteor.Error('email-not-verified', 'Email not verified');
     expect(describeError(error)).toEqual({
-      message: 'Email not verified',
+      message: 'Email not verified.',
       needsEmailVerification: true,
     });
   });
 
   it('falls back to Unknown error for a bare Error', () => {
     expect(describeError(new Error('boom'))).toEqual({
-      message: 'Unknown error',
+      message: 'Unknown error.',
       needsEmailVerification: false,
     });
   });
@@ -75,7 +83,7 @@ describe('describeError', () => {
     ['null', null],
   ])('falls back to Unknown error for %s', (_label, thrown) => {
     expect(describeError(thrown)).toEqual({
-      message: 'Unknown error',
+      message: 'Unknown error.',
       needsEmailVerification: false,
     });
   });
@@ -105,7 +113,7 @@ describe('panelReducer', () => {
   });
 
   it('clears the messages as it opens', () => {
-    const noisy = panelReducer(open(), { type: 'error', message: 'Incorrect password' });
+    const noisy = panelReducer(open(), { type: 'error', message: 'Incorrect password.' });
     expect(open(panelReducer(noisy, { type: 'toggle', home: 'signIn' }))).toMatchObject({
       open: true,
       error: null,
@@ -114,7 +122,7 @@ describe('panelReducer', () => {
   });
 
   it('closes and clears on close', () => {
-    const noisy = panelReducer(open(), { type: 'info', message: 'Email sent' });
+    const noisy = panelReducer(open(), { type: 'info', message: 'Email sent.' });
     expect(panelReducer(noisy, { type: 'close' })).toMatchObject({
       open: false,
       error: null,
@@ -125,7 +133,7 @@ describe('panelReducer', () => {
   it('switches mode and clears both messages and the verification flag', () => {
     const noisy = panelReducer(open(), {
       type: 'error',
-      message: 'Email not verified',
+      message: 'Email not verified.',
       needsEmailVerification: true,
     });
     expect(panelReducer(noisy, { type: 'mode', mode: 'signUp' })).toEqual({
@@ -138,25 +146,25 @@ describe('panelReducer', () => {
   });
 
   it('shows an error in place of the info message', () => {
-    const informed = panelReducer(open(), { type: 'info', message: 'Email sent' });
-    expect(panelReducer(informed, { type: 'error', message: 'Invalid email' })).toMatchObject({
-      error: 'Invalid email',
+    const informed = panelReducer(open(), { type: 'info', message: 'Email sent.' });
+    expect(panelReducer(informed, { type: 'error', message: 'Invalid email.' })).toMatchObject({
+      error: 'Invalid email.',
       info: null,
     });
   });
 
   it('shows an info message in place of the error', () => {
-    const failed = panelReducer(open(), { type: 'error', message: 'Invalid email' });
-    expect(panelReducer(failed, { type: 'info', message: 'Email sent' })).toMatchObject({
+    const failed = panelReducer(open(), { type: 'error', message: 'Invalid email.' });
+    expect(panelReducer(failed, { type: 'info', message: 'Email sent.' })).toMatchObject({
       error: null,
-      info: 'Email sent',
+      info: 'Email sent.',
     });
   });
 
   it('leaves the verification flag alone unless an action names it', () => {
     const unverified = panelReducer(open(), {
       type: 'error',
-      message: 'Email not verified',
+      message: 'Email not verified.',
       needsEmailVerification: true,
     });
     // The Resend button has to survive its own failure and its own success.
@@ -182,12 +190,12 @@ describe('panelReducer', () => {
   it('drops the verification flag when an action names it false', () => {
     const unverified = panelReducer(open(), {
       type: 'error',
-      message: 'Email not verified',
+      message: 'Email not verified.',
       needsEmailVerification: true,
     });
     const other = panelReducer(unverified, {
       type: 'error',
-      message: 'Incorrect password',
+      message: 'Incorrect password.',
       needsEmailVerification: false,
     });
     expect(other.needsEmailVerification).toBe(false);
@@ -196,7 +204,7 @@ describe('panelReducer', () => {
   it('resets the messages without closing', () => {
     const unverified = panelReducer(open(), {
       type: 'error',
-      message: 'Email not verified',
+      message: 'Email not verified.',
       needsEmailVerification: true,
     });
     expect(panelReducer(unverified, { type: 'reset' })).toEqual({
@@ -210,7 +218,7 @@ describe('panelReducer', () => {
 
   it('returns a new object rather than mutating the panel', () => {
     const before = open();
-    const after = panelReducer(before, { type: 'error', message: 'Invalid email' });
+    const after = panelReducer(before, { type: 'error', message: 'Invalid email.' });
     expect(after).not.toBe(before);
     expect(before.error).toBeNull();
   });

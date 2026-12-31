@@ -90,7 +90,7 @@ describe('Add user', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await vi.waitFor(() =>
-      expect(modalAlert).toHaveBeenCalledWith('Username must be 3 to 20 characters long.')
+      expect(modalAlert).toHaveBeenCalledWith('Username must be 3-20 chars long.')
     );
     expect(await createdUser()).toBeUndefined();
   });

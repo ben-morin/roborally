@@ -1,4 +1,4 @@
-// A user's own Edit profile: `updateProfile`. The username follows the one rule; a new email
+// A user's own username and email: `updateProfile`. The username follows the one rule; a new email
 // asks for the password, the allowlist, a free address, no admin's way off ADMIN_EMAILS and,
 // under VERIFY_EMAILS, a verification email. Then `setRobotShape`, the robot shape beside it.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -103,7 +103,7 @@ describe('updateProfile — the email', () => {
     });
     await expect(
       update({ email: 'benjamin@example.com', password: 'guess' })
-    ).rejects.toMatchObject({ error: 403, reason: 'Incorrect password' });
+    ).rejects.toMatchObject({ error: 403, reason: 'Incorrect password.' });
     expect((await stored('ben')).emails[0].address).toBe('ben@example.com');
   });
 
@@ -138,7 +138,7 @@ describe('updateProfile — the email', () => {
 
     await expect(update({ email: 'ben@other.org', password: 'secret1' })).rejects.toMatchObject({
       error: 403,
-      reason: "That email isn't allowed on this server.",
+      reason: 'Email not allowed on this server.',
     });
     await update({ email: 'benjamin@example.com', password: 'secret1' });
     expect((await stored('ben')).emails[0].address).toBe('benjamin@example.com');

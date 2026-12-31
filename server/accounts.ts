@@ -55,7 +55,7 @@ Meteor.startup(async () => {
       throw new Meteor.Error(403, 'An email address is required to register.');
     }
     if (isAllowedEmail(email)) return true;
-    throw new Meteor.Error(403, "Email isn't allowed to register on this server.");
+    throw new Meteor.Error(403, 'Email not allowed on this server.');
   });
 
   // The username rule, for every new account — signed up or added by an admin. Its own hook,

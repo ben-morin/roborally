@@ -30,10 +30,10 @@ export const MAX_PASSWORD_LENGTH = 256;
 
 function checkPassword(password: string) {
   if (password.length < MIN_PASSWORD_LENGTH) {
-    throw new Meteor.Error(400, 'Password must be at least 6 characters long');
+    throw new Meteor.Error(400, 'Password must be 6+ chars long.');
   }
   if (password.length > MAX_PASSWORD_LENGTH) {
-    throw new Meteor.Error(400, `Password must be at most ${MAX_PASSWORD_LENGTH} characters long`);
+    throw new Meteor.Error(400, `Password must be at most ${MAX_PASSWORD_LENGTH} characters long.`);
   }
 }
 
@@ -117,11 +117,11 @@ export const adminUpdateUser = createMethod({
       name.trim() === user.profile?.name ? name.trim() : await checkNameAsync(name, userId);
     const newAddress = email.trim();
     if (!newAddress.includes('@')) {
-      throw new Meteor.Error(400, 'Invalid email');
+      throw new Meteor.Error(400, 'Invalid email.');
     }
     const oldAddress = user.emails?.[0]?.address;
     if (!oldAddress) {
-      throw new Meteor.Error(409, 'This account has no email address to change.');
+      throw new Meteor.Error(409, 'This account has no email to change.');
     }
 
     // Login is case-insensitive, so a change of case alone is no change.
@@ -130,7 +130,7 @@ export const adminUpdateUser = createMethod({
       // @types/meteor still types it as synchronous; in Meteor 3 it returns a promise.
       const holder = await Accounts.findUserByEmail(newAddress);
       if (holder && holder._id !== userId) {
-        throw new Meteor.Error(409, 'Another account already uses that email address.');
+        throw new Meteor.Error(409, 'Another account uses that email.');
       }
     }
 
@@ -271,7 +271,7 @@ export const adminCreateUser = createMethod({
     await requireAdminAsync();
     const address = email.trim().toLowerCase();
     if (!address.includes('@')) {
-      throw new Meteor.Error(400, 'Invalid email');
+      throw new Meteor.Error(400, 'Invalid email.');
     }
     // An empty password means "let them choose it": the reset link sets the first one.
     if (password) {

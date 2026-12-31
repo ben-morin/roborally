@@ -98,7 +98,7 @@ describe('validateNewUser — registration allowlist', () => {
     });
 
     expect(() => newUser(withEmail('stranger@elsewhere.com'))).toThrow(
-      "Email isn't allowed to register on this server."
+      'Email not allowed on this server.'
     );
   });
 
@@ -120,27 +120,27 @@ describe('validateNewUser — registration allowlist', () => {
       '<evil@evil.net> a@example.com',
       'example.com',
     ]) {
-      expect(() => byDomain.newUser(withEmail(address)), address).toThrow("isn't allowed");
+      expect(() => byDomain.newUser(withEmail(address)), address).toThrow('not allowed');
     }
     expect(byDomain.newUser(withEmail("o'neil+robots@example.com"))).toBe(true);
 
     const open = await configure();
-    expect(() => open.newUser(withEmail('evil@evil.net, a@example.com'))).toThrow("isn't allowed");
+    expect(() => open.newUser(withEmail('evil@evil.net, a@example.com'))).toThrow('not allowed');
   });
 
   it('reads a setting written without brackets as one entry, not as text to search', async () => {
     const byDomain = await configure({ ALLOWED_DOMAINS: 'example.org' });
     expect(byDomain.newUser(withEmail('ann@example.org'))).toBe(true);
-    expect(() => byDomain.newUser(withEmail('evil@ple.org'))).toThrow("isn't allowed");
+    expect(() => byDomain.newUser(withEmail('evil@ple.org'))).toThrow('not allowed');
 
     const byEmail = await configure({ ALLOWED_EMAILS: 'alice@example.org' });
     expect(byEmail.newUser(withEmail('alice@example.org'))).toBe(true);
-    expect(() => byEmail.newUser(withEmail('ce@example.org'))).toThrow("isn't allowed");
+    expect(() => byEmail.newUser(withEmail('ce@example.org'))).toThrow('not allowed');
   });
 
   it('keeps everybody out on a setting it cannot read', async () => {
     const { newUser } = await configure({ ALLOWED_DOMAINS: { example: true } });
-    expect(() => newUser(withEmail('ann@example.org'))).toThrow("isn't allowed");
+    expect(() => newUser(withEmail('ann@example.org'))).toThrow('not allowed');
   });
 
   it('lowercases the address before comparing, so the settings must be lowercase', async () => {

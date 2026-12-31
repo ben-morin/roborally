@@ -12,7 +12,7 @@ import { Highscores } from '../../collections/highscores.ts';
 // The methods the accounts menu calls. Two are `open`, because they run before a login
 // exists — `isEmailAvailable` from the "forgot password" panel, `resendVerificationEmail`
 // from the unverified-email one — so jam:method's built-in logged-in check has to be
-// switched off for them. `updateProfile` is the signed-in user's own Edit profile, and
+// switched off for them. `updateProfile` is the signed-in user's own username and email, and
 // `setRobotShape`, `setChatToastSeconds` and `setAppearance` the preferences kept beside it.
 //
 // None may ever run on the client: they read `process.env` or call server-only `Accounts`
@@ -55,7 +55,7 @@ export const resendVerificationEmail = createMethod({
     }
     // With the gate off nobody needs this mail, and every account counts as unverified.
     if (!Accounts._options.sendVerificationEmail) {
-      throw new Meteor.Error(409, 'This server does not ask for a verified email.');
+      throw new Meteor.Error(409, 'This server needs no verified email.');
     }
     const user = await Meteor.users.findOneAsync({ 'emails.address': email });
     if (!user) {
@@ -71,13 +71,14 @@ export const resendVerificationEmail = createMethod({
   },
 });
 
-// A user's own username and email, from Edit profile in the user menu. The username goes
-// through the same rule as everywhere else, and only when it changed, so an older name that
-// breaks today's rule never blocks an email change. A new email asks more, because it is the
-// way into the account: the current password (an open session must not be enough to take an
-// account over), the sign-up allowlist (or the gate could be walked around afterwards), free
-// across accounts, never an admin's way off ADMIN_EMAILS, and — under VERIFY_EMAILS — a
-// verification email, without which the next sign-in would be refused.
+// A user's own username, from Edit profile in the user menu, and email, from Account
+// settings. The username goes through the same rule as everywhere else, and only when it
+// changed, so an older name that breaks today's rule never blocks an email change. A new
+// email asks more, because it is the way into the account: the current password (an open
+// session must not be enough to take an account over), the sign-up allowlist (or the gate
+// could be walked around afterwards), free across accounts, never an admin's way off
+// ADMIN_EMAILS, and — under VERIFY_EMAILS — a verification email, without which the next
+// sign-in would be refused.
 export const updateProfile = createMethod({
   name: 'updateProfile',
   // It checks a password, so it is a way to guess one.
@@ -98,24 +99,24 @@ export const updateProfile = createMethod({
 
     if (addressChanged) {
       if (!newAddress.includes('@')) {
-        throw new Meteor.Error(400, 'Invalid email');
+        throw new Meteor.Error(400, 'Invalid email.');
       }
       if (!oldAddress) {
-        throw new Meteor.Error(409, 'This account has no email address to change.');
+        throw new Meteor.Error(409, 'This account has no email to change.');
       }
       if (!password) {
         throw new Meteor.Error(403, 'Type your current password to change your email.');
       }
       if ((await Accounts._checkPasswordAsync(user, password)).error) {
-        throw new Meteor.Error(403, 'Incorrect password');
+        throw new Meteor.Error(403, 'Incorrect password.');
       }
       if (!isAllowedEmail(newAddress)) {
-        throw new Meteor.Error(403, "That email isn't allowed on this server.");
+        throw new Meteor.Error(403, 'Email not allowed on this server.');
       }
       // @types/meteor still types it as synchronous; in Meteor 3 it returns a promise.
       const holder = await Accounts.findUserByEmail(newAddress);
       if (holder && holder._id !== user._id) {
-        throw new Meteor.Error(409, 'Another account already uses that email address.');
+        throw new Meteor.Error(409, 'Another account uses that email.');
       }
       // A new address starts unverified, which under VERIFY_EMAILS is no admin rights.
       const edited = { ...user, emails: [{ address: newAddress, verified: false }] };

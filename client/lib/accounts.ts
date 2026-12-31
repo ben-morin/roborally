@@ -9,12 +9,12 @@ import { nameProblem } from '../../both/displayName.ts';
 
 /** `null` when the field passes, otherwise the message to show. */
 export function validateEmail(email: string): string | null {
-  return email.includes('@') ? null : 'Invalid email';
+  return email.includes('@') ? null : 'Invalid email.';
 }
 
 /** `null` when the field passes, otherwise the message to show. */
 export function validatePassword(password: string): string | null {
-  return password.length >= 6 ? null : 'Password must be at least 6 characters long';
+  return password.length >= 6 ? null : 'Password must be 6+ chars long.';
 }
 
 /** `null` when the name has the right shape; whether it is free only the server knows. */
@@ -34,13 +34,16 @@ interface AccountsError {
 const isAccountsError = (error: unknown): error is AccountsError =>
   typeof error === 'object' && error !== null;
 
+// Meteor's own reasons come with and without the period every message here ends with.
+const ended = (message: string) => (/[.!?]$/.test(message) ? message : `${message}.`);
+
 export function describeError(error: unknown): {
   message: string;
   needsEmailVerification: boolean;
 } {
   const failure = isAccountsError(error) ? error : {};
   return {
-    message: failure.reason || 'Unknown error',
+    message: ended(failure.reason || 'Unknown error.'),
     // The one error code the UI reacts to rather than just prints: it is what puts the
     // Resend button on screen.
     needsEmailVerification: failure.error === 'email-not-verified',
@@ -48,7 +51,7 @@ export function describeError(error: unknown): {
 }
 
 export type Mode =
-  'signIn' | 'signUp' | 'forgot' | 'menu' | 'changePassword' | 'editProfile' | 'message';
+  'signIn' | 'signUp' | 'forgot' | 'menu' | 'accountSettings' | 'editProfile' | 'message';
 
 export interface Panel {
   open: boolean;

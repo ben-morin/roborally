@@ -57,9 +57,9 @@ describe('nameProblem', () => {
   });
 
   it('refuses 2 or 21 characters, counting after the trim', () => {
-    expect(nameProblem('ab')).toBe('Username must be 3 to 20 characters long.');
-    expect(nameProblem('  ab  ')).toBe('Username must be 3 to 20 characters long.');
-    expect(nameProblem('x'.repeat(21))).toBe('Username must be 3 to 20 characters long.');
+    expect(nameProblem('ab')).toBe('Username must be 3-20 chars long.');
+    expect(nameProblem('  ab  ')).toBe('Username must be 3-20 chars long.');
+    expect(nameProblem('x'.repeat(21))).toBe('Username must be 3-20 chars long.');
   });
 
   it('refuses "Nobody" in any case, the no-winner word', () => {
