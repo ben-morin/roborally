@@ -135,7 +135,13 @@ async function nextGamePhaseAsync(gameId: string) {
       const ranked = count >= 2;
       if (
         !(await game.advanceAsync({
-          $set: { started: true, gamePhase: GameState.PHASE.DEAL, deckSize, ranked },
+          $set: {
+            started: true,
+            startedAt: Date.now(),
+            gamePhase: GameState.PHASE.DEAL,
+            deckSize,
+            ranked,
+          },
         }))
       )
         return;

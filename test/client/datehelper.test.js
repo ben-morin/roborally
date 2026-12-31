@@ -1,6 +1,12 @@
 // The relative timestamps and the full date behind their hover text.
 import { describe, expect, it } from 'vitest';
-import { formatAge, formatDate, formatFullDate } from '../../client/helper/datehelper.ts';
+import {
+  formatAge,
+  formatDate,
+  formatDateTime,
+  formatDuration,
+  formatFullDate,
+} from '../../client/helper/datehelper.ts';
 
 describe('formatDate', () => {
   it.each([
@@ -53,5 +59,32 @@ describe('formatFullDate', () => {
     expect(text).toContain('2026');
     expect(text).toMatch(/Friday/);
     expect(text).toMatch(/3:23|15:23/);
+  });
+});
+
+describe('formatDateTime', () => {
+  it('has the date and the time', () => {
+    const text = formatDateTime(new Date(2026, 11, 3, 16, 12).getTime());
+
+    expect(text).toContain('2026');
+    expect(text).toContain('12');
+  });
+});
+
+describe('formatDuration', () => {
+  const MINUTE = 60_000;
+  const HOUR = 60 * MINUTE;
+
+  it.each([
+    [0, 'under a minute'],
+    [MINUTE - 1, 'under a minute'],
+    [MINUTE, '1 minute'],
+    [59.9 * MINUTE, '59 minutes'],
+    [HOUR, '1 hour'],
+    [HOUR + 23 * MINUTE, '1 hour 23 minutes'],
+    [25 * HOUR + 5 * MINUTE, '1 day 1 hour'],
+    [48 * HOUR + 5 * MINUTE, '2 days'],
+  ])('%d ms reads %s', (ms, text) => {
+    expect(formatDuration(ms)).toBe(text);
   });
 });

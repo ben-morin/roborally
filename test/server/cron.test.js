@@ -341,6 +341,33 @@ describe('startup backfill', () => {
     expect(lines).toContain('Backfilled timedRounds on 1 game(s)');
   });
 
+  it('takes startedAt from the start line in the chat, else from the creation', async () => {
+    const base = { started: true, submitted: 1000 };
+    const said = await insertGame(base);
+    const silent = await insertGame(base);
+    const known = await insertGame({ ...base, startedAt: 1500 });
+    const lobby = await insertGame({ ...base, started: false });
+    const line = (game, message, submitted, extra = {}) =>
+      Chat.insertAsync({ gameId: game._id, message, submitted, ...extra });
+    await line(said, 'Game created', 1001);
+    await line(said, 'Game started — Timed rounds: Off', 3000);
+    // A player can type the same words.
+    await line(said, 'Game started at last', 4000, { userId: 'u1', author: 'ann' });
+    await line(silent, 'Game started', 5000, { userId: 'u1', author: 'ann' });
+    await line(known, 'Game started', 6000);
+    const log = vi.spyOn(console, 'log');
+
+    await runStartup();
+
+    const startedAt = async (game) => (await Games.findOneAsync(game._id)).startedAt;
+    expect(await startedAt(said)).toBe(3000);
+    expect(await startedAt(silent)).toBe(1000);
+    expect(await startedAt(known)).toBe(1500);
+    expect(await startedAt(lobby)).toBeUndefined();
+    const lines = log.mock.calls.map((call) => call.join(' '));
+    expect(lines).toContain('Backfilled startedAt on 2 game(s), 1 from the chat');
+  });
+
   // Required too, and 30 s was the only length before the owner could choose one.
   it('seeds roundSeconds 30 on games that predate it and leaves the others alone', async () => {
     const old = await Games.insertAsync({ name: 'old', started: true });

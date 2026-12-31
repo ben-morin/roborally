@@ -10,7 +10,7 @@
 // stub: CardLogic/GameLogic/GameState tests drive genuine read-mutate-updateAsync
 // round trips through Games/Players/Cards/Decks, the same way the app does. Only the
 // operators actually used by both/, collections/ and server/ are implemented (equality,
-// dotted paths, $gt/$gte/$lt/$lte/$ne/$exists/$not/$in, a top-level $or,
+// a regular expression, dotted paths, $gt/$gte/$lt/$lte/$ne/$exists/$not/$in, a top-level $or,
 // $set/$inc/$unset/$push on write, sort/skip/limit
 // and an all-inclusion or all-exclusion `fields` on find) —
 // anything wider throws loudly rather than silently mismatching.
@@ -117,6 +117,10 @@ function matchesCondition(values, cond) {
   // the guarded `timer: 0` write in both/cardlogic.ts pins `timerStartedAt` this way.
   if (cond instanceof Date) {
     return some((v) => v instanceof Date && v.getTime() === cond.getTime());
+  }
+  // Caught before the operator branch for the same reason as a Date.
+  if (cond instanceof RegExp) {
+    return some((v) => typeof v === 'string' && cond.test(v));
   }
   // A whole array matches one with the same values in the same order.
   if (Array.isArray(cond)) {

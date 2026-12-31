@@ -236,7 +236,7 @@ describe('nextGamePhaseAsync: IDLE -> DEAL', () => {
     expect(spy.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 
-  describe('the ranked mark', () => {
+  describe('the start', () => {
     const start = async (userIds) => {
       stubBoard();
       const game = await insertGame({ gamePhase: GameState.PHASE.IDLE });
@@ -259,6 +259,17 @@ describe('nextGamePhaseAsync: IDLE -> DEAL', () => {
 
     it('is true for a game started by two', async () => {
       expect((await start(['ann', 'bob'])).ranked).toBe(true);
+    });
+
+    it('keeps the time of the claim that starts the game, not of the lobby', async () => {
+      const calledAt = Date.now();
+      const advance = vi.spyOn(Game.prototype, 'advanceAsync');
+
+      const { startedAt } = await start(['ann', 'bob']);
+
+      expect(startedAt).toBeGreaterThanOrEqual(calledAt);
+      const writes = advance.mock.calls.filter(([modifier]) => modifier?.$set?.startedAt);
+      expect(writes).toEqual([[{ $set: expect.objectContaining({ started: true, startedAt }) }]]);
     });
   });
 });

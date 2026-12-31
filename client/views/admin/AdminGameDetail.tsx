@@ -12,6 +12,7 @@ import { GAME_NAME_MAX } from '../../../both/gameName.ts';
 import { GameState } from '../../../both/gamestate.ts';
 import { adminDeleteGame, adminEndGame, adminRenameGame } from '../../../both/methods/admin.ts';
 import { MAX_RESUME_ATTEMPTS } from '../../../collections/games.ts';
+import { formatDateTime, formatDuration } from '../../helper/datehelper.ts';
 import { modalAlert, modalConfirm } from '../../helper/modalDialogs.ts';
 import { hasWinner, statusOf } from '../../lib/adminGames.ts';
 import type { AdminGameDoc } from '../../lib/adminGames.ts';
@@ -101,7 +102,10 @@ export function AdminGameDetail({ game, onDeleted }: AdminGameDetailProps) {
     // The lobby's own wording for the option.
     ['Timed rounds', game.timedRounds ? `${game.roundSeconds} seconds` : 'Off'],
     ['Owner', <UserName userId={game.userId} name={game.author} />],
-    ['Created', <RelativeTime timestamp={game.submitted} />],
+    // A lobby has no start yet.
+    game.startedAt
+      ? ['Started', formatDateTime(game.startedAt)]
+      : ['Created', formatDateTime(game.submitted)],
   ];
   if (running) {
     const phase =
@@ -117,7 +121,10 @@ export function AdminGameDetail({ game, onDeleted }: AdminGameDetailProps) {
   }
   if (status === 'ended') {
     facts.push(['Result', <WonBy game={game} />]);
-    if (game.stopped) facts.push(['Ended', <RelativeTime timestamp={game.stopped} />]);
+    if (game.stopped) {
+      facts.push(['Ended', formatDateTime(game.stopped)]);
+      if (game.startedAt) facts.push(['Duration', formatDuration(game.stopped - game.startedAt)]);
+    }
   }
   // Straight to the page the game is on: a started game's lobby only redirects to its board.
   facts.push([

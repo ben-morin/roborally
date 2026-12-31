@@ -78,6 +78,7 @@ const EXPECTED = {
       'robotShape',
       'seatCap',
       'segmentSnapshot',
+      'startedAt',
       'timer',
       'winner',
       'winnerUserId',

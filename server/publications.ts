@@ -138,6 +138,7 @@ const ADMIN_GAME_FIELDS = {
   author: 1,
   submitted: 1,
   started: 1,
+  startedAt: 1,
   gamePhase: 1,
   playPhase: 1,
   programRound: 1,

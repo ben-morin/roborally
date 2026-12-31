@@ -376,6 +376,9 @@ const schema = {
   // it. Stored rather than derived because the live player count drops when someone leaves
   // a started game, and the ids already dealt still belong to the original deck.
   deckSize: Optional(Number),
+  // Epoch milliseconds, written by the same claim, so a replayed deal cannot move it. A game
+  // from before the field has its chat's start line or, without one, its creation.
+  startedAt: Optional(Number),
   // Whether the game had two players at once, written by the same claim and never turned
   // off. `false` keeps its win and its seats out of the rankings; absent is a game from
   // before the field, which counts as it always did.

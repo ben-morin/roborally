@@ -8,6 +8,7 @@ import { CardLogic } from '../both/cardlogic.ts';
 import { getUsername } from '../both/permissions.ts';
 import { shuffle } from '../both/shuffle.ts';
 import { BoardBox } from '../both/board_box.ts';
+import { Chat } from '../collections/chat.ts';
 import { Decks } from '../collections/deck.ts';
 import { Games, type GameDoc, type SegmentSnapshot } from '../collections/games.ts';
 import { Players } from '../collections/players.ts';
@@ -20,6 +21,7 @@ export async function backfillAsync() {
   await backfillStepAsync();
   await repairEarlyGamesAsync();
   await backfillDeckSizeAsync();
+  await backfillStartedAtAsync();
   await backfillBoardNamesAsync();
   await backfillTimedRoundsAsync();
   await backfillRoundSecondsAsync();
@@ -112,6 +114,30 @@ async function backfillDeckSizeAsync() {
     await Games.updateAsync(game._id, { $set: { deckSize } });
     console.log(`Backfilled deckSize ${deckSize} on game ${game._id}`);
   }
+}
+
+// The start is a system line in the game's chat. A game without that line takes its creation,
+// a little early. One read of the chat for every game, because `gameId` has no index.
+async function backfillStartedAtAsync() {
+  const games = await Games.find(
+    { started: true, startedAt: { $exists: false } },
+    { fields: { submitted: 1 } }
+  ).fetchAsync();
+  if (games.length === 0) return;
+
+  const lines = await Chat.find(
+    // `userId` is on a player's line only, and a player can type the same words.
+    { message: /^Game started/, userId: { $exists: false } },
+    { fields: { gameId: 1, submitted: 1 } }
+  ).fetchAsync();
+  const starts = new Map(lines.map((line) => [line.gameId, line.submitted]));
+  let fromChat = 0;
+  for (const game of games) {
+    const start = starts.get(game._id);
+    if (start !== undefined) fromChat++;
+    await Games.updateAsync(game._id, { $set: { startedAt: start ?? game.submitted } });
+  }
+  console.log(`Backfilled startedAt on ${games.length} game(s), ${fromChat} from the chat`);
 }
 
 // `boardId` is the board's position in a list, and a board inserted anywhere but the end

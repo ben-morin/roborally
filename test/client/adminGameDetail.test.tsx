@@ -17,6 +17,7 @@ vi.mock('../../client/helper/modalDialogs.ts', async (importOriginal) => ({
 
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { GameState } from '../../both/gamestate.ts';
+import { formatDateTime } from '../../client/helper/datehelper.ts';
 import { modalAlert, modalConfirm } from '../../client/helper/modalDialogs.ts';
 import { AdminGames, AdminPlayers } from '../../client/views/admin/AdminGames.ts';
 import { AdminUsers } from '../../client/views/admin/AdminUsers.ts';
@@ -33,6 +34,8 @@ import {
 } from '../stubs/react-meteor-data.js';
 
 const MINUTE = 60_000;
+const CREATED = Date.now() - 60 * MINUTE;
+const STARTED = CREATED + 10 * MINUTE;
 const ADMIN = {
   _id: 'admin',
   profile: { name: 'admin' },
@@ -45,8 +48,9 @@ function game(fields: Partial<AdminGameDoc> = {}): AdminGameDoc {
     name: 'Friday Race',
     userId: 'ann',
     author: 'ann',
-    submitted: Date.now() - 60 * MINUTE,
+    submitted: CREATED,
     started: true,
+    startedAt: STARTED,
     gamePhase: 'play',
     playPhase: 'lasers',
     programRound: 4,
@@ -118,7 +122,7 @@ describe('the game panel', () => {
       Board: 'checkmate',
       'Timed rounds': 'Off',
       Owner: 'ann',
-      Created: '1 hour ago',
+      Started: formatDateTime(STARTED),
       Turn: '4 · play, lasers',
       'Last move': '5 minutes ago',
       Link: 'Open the board',
@@ -141,15 +145,17 @@ describe('the game panel', () => {
     });
   });
 
-  it('shows a lobby without a turn', async () => {
-    await openOn(game({ started: false, gamePhase: 'waiting', lastStepAt: null }));
+  it('shows a lobby with its creation, and without a turn', async () => {
+    await openOn(
+      game({ started: false, startedAt: undefined, gamePhase: 'waiting', lastStepAt: null })
+    );
 
     expect(facts()).toEqual({
       State: 'Waiting',
       Board: 'checkmate',
       'Timed rounds': 'Off',
       Owner: 'ann',
-      Created: '1 hour ago',
+      Created: formatDateTime(CREATED),
       Link: 'Open the lobby',
     });
   });
@@ -190,15 +196,22 @@ describe('the game panel', () => {
     });
   });
 
-  it('shows how a game that is over ended', async () => {
+  it('shows how and when a game that is over ended, and how long it ran', async () => {
+    const stopped = Date.now() - 10 * MINUTE;
     await openOn(
-      game({ gamePhase: 'game ended', winner: 'bob', stopped: Date.now() - 10 * MINUTE })
+      game({
+        gamePhase: 'game ended',
+        winner: 'bob',
+        startedAt: stopped - 83 * MINUTE,
+        stopped,
+      })
     );
 
     expect(facts()).toMatchObject({
       State: 'Ended',
       Result: 'won by bob',
-      Ended: '10 minutes ago',
+      Ended: formatDateTime(stopped),
+      Duration: '1 hour 23 minutes',
     });
     expect(facts()).not.toHaveProperty('Turn');
   });

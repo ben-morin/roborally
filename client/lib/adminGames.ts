@@ -9,6 +9,7 @@ export interface AdminGameDoc {
   author: string;
   submitted: number;
   started: boolean;
+  startedAt?: number;
   gamePhase: string;
   playPhase: string;
   programRound: number;

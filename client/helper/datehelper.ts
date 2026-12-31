@@ -1,5 +1,5 @@
 // Relative timestamps ("created 5 minutes ago", the chat's "5m") and the full date their
-// hover text shows.
+// hover text shows; and for a detail panel, a plain date and time and a length of time.
 const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
 
 const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
@@ -40,4 +40,29 @@ export function formatAge(timestamp: number): string {
 /** The exact local date and time a relative stamp stands for, for its hover text. */
 export function formatFullDate(timestamp: number): string {
   return new Date(timestamp).toLocaleString(undefined, { dateStyle: 'full', timeStyle: 'short' });
+}
+
+/** A local date and time to read in place: `Dec 3, 2026, 4:12 PM`. */
+export function formatDateTime(timestamp: number): string {
+  return new Date(timestamp).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+const LENGTHS: [string, number][] = [
+  ['day', 1440],
+  ['hour', 60],
+  ['minute', 1],
+];
+
+/** A length of time in its two largest units, rounded down: `1 hour 23 minutes`. */
+export function formatDuration(ms: number): string {
+  let left = Math.floor(ms / 60_000);
+  if (left < 1) return 'under a minute';
+  const first = LENGTHS.findIndex(([, minutes]) => left >= minutes);
+  const parts: string[] = [];
+  for (const [unit, minutes] of LENGTHS.slice(first, first + 2)) {
+    const count = Math.floor(left / minutes);
+    left %= minutes;
+    if (count > 0) parts.push(`${count} ${unit}${count === 1 ? '' : 's'}`);
+  }
+  return parts.join(' ');
 }
