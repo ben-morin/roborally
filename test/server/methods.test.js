@@ -70,6 +70,7 @@ describe('method registration', () => {
       'isEmailAvailable',
       'joinGame',
       'leaveGame',
+      'loseOptionCard',
       'playCards',
       'requestJoin',
       'resendVerificationEmail',
@@ -3602,7 +3603,7 @@ describe('playCards', () => {
 });
 
 describe('respawn selection', () => {
-  const { CHOOSE_POSITION, CHOOSE_DIRECTION } = GameState.RESPAWN_PHASE;
+  const { CHOOSE_OPTION, CHOOSE_POSITION, CHOOSE_DIRECTION } = GameState.RESPAWN_PHASE;
   const SQUARES = [
     { x: 3, y: 4 },
     { x: 4, y: 5 },
@@ -3810,6 +3811,95 @@ describe('respawn selection', () => {
     expect(await messages(gameId)).toEqual([]);
     expect(turn.respawnPhase).not.toHaveBeenCalled();
     expect(turn.gamePhase).not.toHaveBeenCalled();
+  });
+
+  describe('loseOptionCard', () => {
+    const CARDS = { extra_memory: true, ramming_gear: true };
+    async function owing(overrides = {}, robot = {}) {
+      const gameId = await waitingOn(
+        CHOOSE_OPTION,
+        { selectOptions: [], ...overrides },
+        {
+          position: parked(),
+          start: STANDING,
+          optionCards: CARDS,
+          owesOptionCard: true,
+          ...robot,
+        }
+      );
+      await Decks.insertAsync({ gameId, cards: [], optionCards: [], discardedOptionCards: [] });
+      return gameId;
+    }
+    const lose = (gameId, name = 'extra_memory') => call('loseOptionCard', { gameId, name });
+
+    it('loses the card, places the robot and moves on to the direction', async () => {
+      const turn = spyOnTheTurn();
+      const gameId = await owing();
+
+      await lose(gameId);
+
+      expect(await robotOf(gameId)).toMatchObject({
+        optionCards: { ramming_gear: true },
+        owesOptionCard: false,
+        position: STANDING,
+        needsRespawn: true,
+      });
+      // No clock: the direction starts a new one.
+      expect(await Games.findOneAsync(gameId)).toMatchObject({
+        respawnPhase: CHOOSE_DIRECTION,
+        selectOptions: null,
+        respawnClockAt: null,
+        step: 1,
+      });
+      expect(await messages(gameId)).toEqual(['ben discarded option card Extra Memory']);
+      expect(turn.respawnPhase).toHaveBeenCalledWith(gameId);
+    });
+
+    it.each([
+      ['programming', { gamePhase: GameState.PHASE.PROGRAM }],
+      ['the choice of a direction', { respawnPhase: CHOOSE_DIRECTION }],
+      ['the choice not yet offered', { selectOptions: null }],
+    ])('is refused during %s with a 409', async (_, overrides) => {
+      const turn = spyOnTheTurn();
+      const gameId = await owing(overrides);
+      await expectRefused(lose(gameId), 409, gameId, turn);
+    });
+
+    it('is refused for a robot that is not the one reentering with a 403', async () => {
+      const turn = spyOnTheTurn();
+      const gameId = await owing({ respawnPlayerId: 'someone-else' });
+      await expectRefused(lose(gameId), 403, gameId, turn);
+    });
+
+    // `constructor` is on every object, so a lookup in the map would find it.
+    it.each(['superior_archive', 'constructor'])(
+      'is refused for %s, a card the robot does not hold, with a 400',
+      async (name) => {
+        const turn = spyOnTheTurn();
+        const gameId = await owing();
+        await expectRefused(lose(gameId, name), 400, gameId, turn);
+      }
+    );
+
+    it('stops a second send that loses the claim', async () => {
+      const turn = spyOnTheTurn();
+      const gameId = await owing({}, { owesOptionCard: false });
+      vi.spyOn(Game.prototype, 'advanceAsync').mockResolvedValue(false);
+
+      await lose(gameId);
+
+      expect((await robotOf(gameId)).optionCards).toEqual(CARDS);
+      expect(await messages(gameId)).toEqual([]);
+      expect(turn.respawnPhase).not.toHaveBeenCalled();
+    });
+
+    it('is refused for an anonymous caller, and for one with no robot in the game', async () => {
+      logout();
+      const gameId = await Games.insertAsync({ boardName: 'default' });
+      await expect(lose(gameId)).rejects.toMatchObject({ error: 401 });
+      await loginAs();
+      await expect(lose(gameId)).rejects.toMatchObject({ error: 404 });
+    });
   });
 
   // Both methods used to dereference whatever the lookups returned: an anonymous caller

@@ -305,7 +305,7 @@ export class CardLogic {
     // Scrambler: Replace a next card in targets hand
     // Shield: Protects against damage during a turn
     superior_archive:
-      "When reentering play after being destroyed, your robot doesn't receive the normal 20% damage",
+      "When reentering play after being destroyed, your robot doesn't receive the normal 20% damage, even if you discard this card when it is destroyed.",
     // Tractor Beam: Pulls a targeted robot toward you
     // Turret: choose which direction laser comes out
   };

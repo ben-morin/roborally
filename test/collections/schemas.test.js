@@ -115,6 +115,7 @@ const EXPECTED = {
       'playedCardsCnt',
       'shotDistance',
       'tally',
+      'owesOptionCard',
     ],
   },
   Highscores: {

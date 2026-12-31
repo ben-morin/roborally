@@ -567,6 +567,11 @@ async function checkRespawnsAndUpdateDb(player: Player, cleanups?: Cleanup[]) {
     player.lives--;
     player.needsRespawn = true;
     player.optionalInstantPowerDown = true;
+    const optionCards = Object.keys(player.optionCards);
+    // Rules p.10: a destroyed robot loses one option card of its player's choice. The turn cannot
+    // wait for a person, so the choice comes in the reentry (`loseOptionAsync` in gamestate.ts).
+    const choosesCard = player.lives > 0 && optionCards.length > 1;
+    if (choosesCard) player.owesOptionCard = true;
     await player.saveAsync();
     if (player.lives > 0) {
       // A side effect inside the turn, not a phase transition, so it is not a claim —
@@ -580,12 +585,10 @@ async function checkRespawnsAndUpdateDb(player: Player, cleanups?: Cleanup[]) {
       const game = await player.gameAsync();
       await game.chatAsync(`Player ${player.name} ran out of lives`);
     }
-    // A destroyed robot loses its option cards to the discard pile (announced per
-    // card), from where they can return to play once the option draw pile runs dry.
-    // The emptied map is persisted by removePlayerWithDelay below, which also
-    // defensively re-clears it.
-    for (const name of Object.keys(player.optionCards)) {
-      await player.discardOptionCardAsync(name);
+    // An only card leaves no choice, and a robot out of the game keeps none. The emptied map
+    // is persisted by removePlayerWithDelay below.
+    if (!choosesCard) {
+      for (const name of optionCards) await player.discardOptionCardAsync(name);
     }
     if (cleanups) {
       cleanups.push(() => removePlayerWithDelay(player));
@@ -614,7 +617,6 @@ async function removePlayerWithDelay(player: Player) {
   }).countAsync();
   player.position.x = player.lives > 0 ? board.width - 1 - parkedCount : parkedCount;
   player.direction = GameLogic.UP;
-  player.optionCards = {};
 
   // Both are there by the time a robot can die: `joinGame` inserts the cards row, and the
   // deal that put cards in this player's hand is what created the deck. The `!`s record
@@ -634,11 +636,15 @@ async function removePlayerWithDelay(player: Player) {
   await player.saveAsync();
 }
 
+// The robot moves only while it is still parked: a late answer must not move it again, nor
+// write an old copy of its row over the reentry.
 async function respawnPlayerAtPosAsync(player: Player, x: number, y: number) {
-  player.position.x = x;
-  player.position.y = y;
+  const board = await player.boardAsync();
   console.log('respawning player', player.name, 'at', x, ',', y);
-  await player.saveAsync();
+  await Players.updateAsync(
+    { _id: player._id, needsRespawn: true, 'position.y': board.height },
+    { $set: { position: { x, y } } }
+  );
   await closeParkingGapAsync(player);
 }
 

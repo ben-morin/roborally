@@ -49,6 +49,7 @@ const PLAY_PHASE = {
 } as const;
 
 const RESPAWN_PHASE = {
+  CHOOSE_OPTION: 'choose option',
   CHOOSE_POSITION: 'choose position',
   CHOOSE_DIRECTION: 'choose direction',
 } as const;
@@ -66,6 +67,7 @@ interface GameStateSurface {
   nextPlayPhaseAsync: typeof nextPlayPhaseAsync;
   nextRespawnPhaseAsync: typeof nextRespawnPhaseAsync;
   resumeAsync: typeof resumeAsync;
+  loseOptionAsync: typeof loseOptionAsync;
   respawnAtAsync: typeof respawnAtAsync;
   faceAsync: typeof faceAsync;
   scheduleRespawnTimeout: typeof scheduleRespawnTimeout;
@@ -559,25 +561,12 @@ async function playProgramCardsSubmitted(game: Game) {
 async function playNextRespawn(game: Game) {
   if (game.waitingForRespawn.length > 0) {
     // The queue is non-empty and holds ids of players of this game, so the pop and the
-    // lookup both find one; `start` is written for every player by `startGame`, or by the
-    // deal that seats a player after the start, before a robot can need respawning. Each
-    // `!` records a TypeError this already throws.
+    // lookup both find one. The `!` records a TypeError this already throws.
     const player = (await Players.findOneAsync(game.waitingForRespawn.pop()))!;
-    let nextPhase;
-    const x = player.start!.x;
-    const y = player.start!.y;
-    // The robot itself never counts as the occupant of its start tile. This step has to
-    // reach the same decision when it is run again — a restart replays it — and after
-    // the first run the robot is already standing on that tile; without the `_id` check
-    // a re-run would find it there and turn a CHOOSE_DIRECTION into a CHOOSE_POSITION.
-    const occupant = await game.isPlayerOnTileAsync(x, y);
-    if (occupant && occupant._id !== player._id) {
-      nextPhase = GameState.RESPAWN_PHASE.CHOOSE_POSITION;
-    } else {
-      await GameLogic.respawnPlayerAtPosAsync(player, x, y);
-      nextPhase = GameState.RESPAWN_PHASE.CHOOSE_DIRECTION;
-    }
-    // `selectOptions: null` until prepareChooseRespawn* writes this robot's options;
+    const nextPhase = player.owesOptionCard
+      ? GameState.RESPAWN_PHASE.CHOOSE_OPTION
+      : await placeOnArchiveAsync(game, player);
+    // `selectOptions: null` until nextRespawnPhaseAsync writes this robot's options;
     // the client guards for it, and it is how a sweep knows no human is being waited on.
     // No clock either: this robot's starts when its first options land.
     const claimed = await game.advanceAsync({
@@ -605,6 +594,21 @@ async function playNextRespawn(game: Game) {
     if (!claimed) return;
     await game.nextGamePhaseAsync();
   }
+}
+
+// Puts the robot on its archive when that is free, and says which choice comes next.
+async function placeOnArchiveAsync(game: Game, player: Player) {
+  // `start` is written for every player by `startGame`, or by the deal that seats a player
+  // after the start, before a robot can need respawning.
+  const { x, y } = player.start!;
+  // The robot itself never counts as the occupant of its start tile. This step has to
+  // reach the same decision when it is run again — a restart replays it — and after
+  // the first run the robot is already standing on that tile; without the `_id` check
+  // a re-run would find it there and turn a CHOOSE_DIRECTION into a CHOOSE_POSITION.
+  const occupant = await game.isPlayerOnTileAsync(x, y);
+  if (occupant && occupant._id !== player._id) return GameState.RESPAWN_PHASE.CHOOSE_POSITION;
+  await GameLogic.respawnPlayerAtPosAsync(player, x, y);
+  return GameState.RESPAWN_PHASE.CHOOSE_DIRECTION;
 }
 
 // play phases:
@@ -874,6 +878,13 @@ async function nextRespawnPhaseAsync(gameId: string) {
   const game = (await Games.findOneAsync(gameId))!;
   await new Promise((resolve) => Meteor.setTimeout(resolve, _NEXT_PHASE_DELAY));
   switch (game.respawnPhase) {
+    case GameState.RESPAWN_PHASE.CHOOSE_OPTION: {
+      // Picked by `playNextRespawn` in the claim that opened this phase. The cards on offer are
+      // the robot's own, so no squares: `[]` only says that a person is choosing.
+      const player = (await Players.findOneAsync(game.respawnPlayerId!))!;
+      await offerRespawnOptionsAsync(game, player, []);
+      break;
+    }
     case GameState.RESPAWN_PHASE.CHOOSE_POSITION:
       await prepareChooseRespawnPosition(game);
       break;
@@ -991,12 +1002,43 @@ async function robotInSightAsync(
   return false;
 }
 
-// The two answers a robot that reenters needs, each given by its player's method or by the
+// The answers a robot that reenters needs, each given by its player's method or by the
 // clock's timeout. The two can race and nothing here is a transaction, so each half is safe
 // when it lands second: the player write matches nothing, and the claim stops its caller.
-// A crash between the halves leaves the options on the table for a robot already moved or
-// turned; the next answer writes nothing and claims. `announce` is for the caller whose
+// A crash between the halves leaves the options on the table for a robot already answered
+// for; the next answer writes nothing and claims. `announce` is for the caller whose
 // claim won, and runs before the drive so its line lands ahead of the next phase's.
+
+// The card goes only while the robot owes one, and to the pile only after a loss that landed.
+// `restartClock` is the player's answer: the square and the direction get a new clock. After the
+// timeout's the clock stays past, so both are answered at once.
+async function loseOptionAsync(
+  game: Game,
+  player: Player,
+  name: string,
+  { restartClock = false } = {}
+) {
+  const optionCards = { ...player.optionCards };
+  delete optionCards[name];
+  const lost = await Players.updateAsync(
+    { _id: player._id, owesOptionCard: true },
+    {
+      $set: {
+        optionCards,
+        owesOptionCard: false,
+        // The wear goes with the coat, as in `discardOptionCardAsync`.
+        ...(name === 'ablative_coat' ? { ablativeCoat: null } : {}),
+      },
+    }
+  );
+  if (lost) await player.optionCardToPileAsync(name);
+  const respawnPhase = await placeOnArchiveAsync(game, player);
+  const claimed = await game.advanceAsync({
+    $set: { respawnPhase, selectOptions: null, ...(restartClock ? { respawnClockAt: null } : {}) },
+  });
+  if (!claimed) return;
+  await GameState.nextRespawnPhaseAsync(game._id);
+}
 
 // The robot moves only while it is still parked. No options after the claim until the
 // directions land, which is also the state a sweep re-drives after a crash here.
@@ -1007,11 +1049,7 @@ async function respawnAtAsync(
   y: number,
   announce?: () => Promise<void>
 ) {
-  await Players.updateAsync(
-    { _id: player._id, needsRespawn: true, 'position.y': game.board().height },
-    { $set: { position: { x, y } } }
-  );
-  await GameLogic.closeParkingGapAsync(player);
+  await GameLogic.respawnPlayerAtPosAsync(player, x, y);
   const claimed = await game.advanceAsync({
     $set: { respawnPhase: GameState.RESPAWN_PHASE.CHOOSE_DIRECTION, selectOptions: null },
   });
@@ -1095,6 +1133,13 @@ async function autoRespawnIfTimedOutAsync(gameId: string, clockAt: Date) {
   }
   // Picked by `playNextRespawn`, and nobody can leave a game while a robot reenters.
   const player = (await Players.findOneAsync(game.respawnPlayerId))!;
+  if (game.respawnPhase === GameState.RESPAWN_PHASE.CHOOSE_OPTION) {
+    const [name] = shuffle(Object.keys(player.optionCards));
+    if (!name) throw new Error(`No option card to lose for the robot reentering game ${gameId}`);
+    // The steps that follow find the clock past and come back here at once.
+    await GameState.loseOptionAsync(game, player, name);
+    return;
+  }
   if (game.respawnPhase === GameState.RESPAWN_PHASE.CHOOSE_POSITION) {
     // The squares are offered nearest first, so the first is the default. The direction
     // step that follows finds the clock past and comes back here at once.
@@ -1228,6 +1273,7 @@ Object.assign(GameState, {
   nextPlayPhaseAsync,
   nextRespawnPhaseAsync,
   resumeAsync,
+  loseOptionAsync,
   respawnAtAsync,
   faceAsync,
   scheduleRespawnTimeout,

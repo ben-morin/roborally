@@ -110,6 +110,8 @@ function phaseLabel(game: Game, player: Player | undefined, userId: string | nul
       break;
     case GameState.PHASE.RESPAWN:
       switch (game.respawnPhase) {
+        case GameState.RESPAWN_PHASE.CHOOSE_OPTION:
+          return game.respawnUserId === userId ? 'Choose card' : 'Bots reentering';
         case GameState.RESPAWN_PHASE.CHOOSE_POSITION:
           return game.respawnUserId === userId ? 'Choose POS' : 'Bots reentering';
         case GameState.RESPAWN_PHASE.CHOOSE_DIRECTION:
@@ -139,7 +141,7 @@ function secondsLeft(game: Game, now: number) {
 /**
  * Seconds left on the clock of the robot that is reentering, 0 when none runs. The clock
  * is one for the square and the direction, so it shows through the moment between the two,
- * when no options are on the table. Clamped at the top like `secondsLeft`.
+ * when no options are on the table; the option card before them has a clock of its own. Clamped at the top like `secondsLeft`.
  */
 function respawnSecondsLeft(game: Game, now: number) {
   if (game.gamePhase !== GameState.PHASE.RESPAWN || !game.respawnClockAt) return 0;
@@ -271,6 +273,12 @@ export function CardPanel({ seatsLoaded = true, children }: CardPanelProps) {
     choosing: respawnClockRunning && userId !== null && game.respawnUserId === userId,
     timeLeft: respawnSecondsLeft(game, now),
   };
+  const choosingOption =
+    respawning &&
+    game.respawnPhase === GameState.RESPAWN_PHASE.CHOOSE_OPTION &&
+    game.selectOptions != null &&
+    userId !== null &&
+    game.respawnUserId === userId;
   // The two never run together: each is 0 outside its own phase.
   const timeLeft = respawning ? respawnClock.timeLeft : programTimeLeft;
   // Read by tailwind.css's `.panel:has([data-countdown])` rules, which color the panel.
@@ -456,6 +464,7 @@ export function CardPanel({ seatsLoaded = true, children }: CardPanelProps) {
                 own
                 checkpointCnt={checkpointCnt}
                 deckSize={deckSize}
+                choosingOption={choosingOption}
               />
             </div>
           ) : (

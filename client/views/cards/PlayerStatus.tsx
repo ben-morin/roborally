@@ -17,6 +17,7 @@ import { Power } from '../icons/Power.tsx';
 import { accountRobotShape } from '../users/robotShape.ts';
 import { UserName } from '../users/UserName.tsx';
 import { Card } from './Card.tsx';
+import { OptionChoice } from './OptionChoice.tsx';
 
 const EYEBROW = 'text-xs font-semibold tracking-[.08em] text-muted uppercase';
 const NAME = 'text-sm font-semibold wrap-anywhere';
@@ -142,6 +143,8 @@ export interface PlayerStatusProps {
   checkpointCnt: number;
   // Which deck the card ids index — `addUIData` needs it to name a card's type.
   deckSize: number;
+  // This reader has to pick the option card their destroyed robot loses.
+  choosingOption?: boolean;
   // The owner's X in the corner of the row's box, which has to be `relative`; none without it.
   onDismiss?: (name: string) => Promise<unknown>;
   // The X is drawn off: outside the moments this player could leave.
@@ -154,6 +157,7 @@ export function PlayerStatus({
   own,
   checkpointCnt,
   deckSize,
+  choosingOption = false,
   onDismiss,
   dismissOff = false,
 }: PlayerStatusProps) {
@@ -215,7 +219,11 @@ export function PlayerStatus({
           <span className={`${PILL} ${pill[1]}`}>{pill[0]}</span>
         </div>
       )}
-      <OptionCards optionCards={player.optionCards} />
+      {choosingOption ? (
+        <OptionChoice gameId={game._id} optionCards={player.optionCards} />
+      ) : (
+        <OptionCards optionCards={player.optionCards} />
+      )}
     </>
   );
 }

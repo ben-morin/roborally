@@ -306,7 +306,7 @@ describe('playCard: falling off the board / into a void', () => {
     vi.useRealTimers();
   });
 
-  it("death sends the robot's option cards to the discard pile, announced in chat", async () => {
+  it("death sends a robot's only option card to the discard pile, announced in chat", async () => {
     vi.useFakeTimers();
     const board = stubBoard();
     board.getTile(3, 1).type = Tile.VOID;
@@ -324,12 +324,78 @@ describe('playCard: falling off the board / into a void', () => {
     await vi.advanceTimersByTimeAsync(2000);
     await cardPromise;
 
-    expect((await Players.findOneAsync(player._id)).optionCards).toEqual({});
+    const doc = await Players.findOneAsync(player._id);
+    expect(doc.optionCards).toEqual({});
+    // Nothing to choose, so nothing owed.
+    expect(doc.owesOptionCard).toBeUndefined();
     const deckDoc = await Decks.findOneAsync({ gameId: game._id });
     expect(deckDoc.discardedOptionCards).toEqual(['extra_memory']);
     const messages = (await Chat.find({ gameId: game._id }).fetchAsync()).map((c) => c.message);
     expect(messages).toContain('bot discarded option card Extra Memory');
     vi.useRealTimers();
+  });
+
+  // Rules p.10: a destroyed robot loses one option card of the player's choice, and the choice
+  // comes when it reenters. A robot out of the game loses them all.
+  describe('a robot destroyed with two option cards', () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    async function destroy(overrides) {
+      const board = stubBoard();
+      board.getTile(3, 1).type = Tile.VOID;
+      const game = await insertGame();
+      const player = await insertPlayer(game._id, {
+        direction: GameLogic.RIGHT,
+        position: { x: 2, y: 1 },
+        ...overrides,
+      });
+      await insertCards(player._id, game._id);
+      await insertDeck(game._id);
+      const card = GameLogic.playCard(player, CARD.STEP_FORWARD);
+      await vi.advanceTimersByTimeAsync(2000);
+      await card;
+      const { discardedOptionCards } = await Decks.findOneAsync({ gameId: game._id });
+      return { robot: await Players.findOneAsync(player._id), discardedOptionCards };
+    }
+
+    it('keeps both and owes one', async () => {
+      const optionCards = { extra_memory: true, ramming_gear: true };
+      const { robot, discardedOptionCards } = await destroy({ optionCards });
+
+      expect(robot).toMatchObject({ lives: 2, damage: 2, needsRespawn: true });
+      expect(robot).toMatchObject({ optionCards, owesOptionCard: true });
+      expect(discardedOptionCards).toEqual([]);
+    });
+
+    it('loses both and owes none when it has no lives left', async () => {
+      const { robot, discardedOptionCards } = await destroy({
+        lives: 1,
+        optionCards: { extra_memory: true, ramming_gear: true },
+      });
+
+      expect(robot).toMatchObject({ lives: 0, optionCards: {} });
+      expect(robot.owesOptionCard).toBeUndefined();
+      expect(discardedOptionCards).toEqual(['extra_memory', 'ramming_gear']);
+    });
+
+    it('has its damage set by superior_archive before the choice', async () => {
+      const { robot } = await destroy({
+        damage: 5,
+        optionCards: { extra_memory: true, superior_archive: true },
+      });
+
+      expect(robot).toMatchObject({ damage: 0, owesOptionCard: true });
+    });
+
+    it('keeps the wear of its ablative coat', async () => {
+      const { robot } = await destroy({
+        ablativeCoat: 2,
+        optionCards: { extra_memory: true, ablative_coat: true },
+      });
+
+      expect(robot).toMatchObject({ ablativeCoat: 2, owesOptionCard: true });
+    });
   });
 
   it('the superior_archive option skips the damage-2 reset on death', async () => {
@@ -455,7 +521,7 @@ describe('the waiting line on the parking row', () => {
 
     await GameLogic.respawnPlayerAtPosAsync(await Players.findOneAsync(next._id), 1, 1);
 
-    expect(writes.mock.calls.map(([id]) => id)).toEqual([next._id]);
+    expect(writes.mock.calls.map(([{ _id }]) => _id)).toEqual([next._id]);
     expect((await Players.findOneAsync(second._id)).position).toEqual({
       x: board.width - 1,
       y: board.height,

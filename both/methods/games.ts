@@ -813,6 +813,30 @@ function respawnOptionsFor(game: Game, player: Player, respawnPhase: string, not
   return game.selectOptions;
 }
 
+export const loseOptionCard = createMethod({
+  name: 'loseOptionCard',
+  validate: checkArgsWith(schemas.loseOptionCard),
+  async run({ gameId, name }: Doc<typeof schemas.loseOptionCard>) {
+    const game = await Games.findOneAsync(gameId);
+    // Logged in, as in createGame above, so there is a user id to query on.
+    const player = await Players.findOneAsync({ gameId, userId: Meteor.userId()! });
+    if (!game || !player) throw new Meteor.Error(404, `Game/Player not found! ${gameId}`);
+    respawnOptionsFor(
+      game,
+      player,
+      GameState.RESPAWN_PHASE.CHOOSE_OPTION,
+      'No option card to choose right now.'
+    );
+    // The keys, not `hasOptionCard`: a name like `constructor` is on every object.
+    if (!Object.keys(player.optionCards).includes(name)) {
+      throw new Meteor.Error(400, 'Your robot does not hold that option card.');
+    }
+
+    // The discard says its own chat line, so there is nothing to announce.
+    await GameState.loseOptionAsync(game, player, name, { restartClock: true });
+  },
+});
+
 export const selectRespawnPosition = createMethod({
   name: 'selectRespawnPosition',
   validate: checkArgsWith(schemas.selectRespawnPosition),

@@ -16,7 +16,8 @@ export function clockSeconds(game: Pick<GameDoc, 'timedRounds' | 'roundSeconds'>
 }
 
 // How long the player of a robot that reenters has for its square and its direction
-// together, in every game, timed or not.
+// together, in every game, timed or not. The choice of an option card to lose, before them,
+// gets a clock of its own of the same length.
 export const RESPAWN_SECONDS = 15;
 
 // What is left of a respawn clock started at `clockAt`, in milliseconds; 0 once it is past.

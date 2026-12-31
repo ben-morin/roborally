@@ -41,6 +41,8 @@ describe('needsDriver', () => {
     [RESPAWN, { respawnPlayerId: null }, true],
     [RESPAWN, { respawnPlayerId: 'p1', selectOptions: null }, true],
     [RESPAWN, { respawnPlayerId: 'p1', selectOptions: [{ x: 1, y: 1 }] }, false],
+    // The choice of an option card: on the table, with no squares.
+    [RESPAWN, { respawnPlayerId: 'p1', selectOptions: [] }, false],
     [IDLE, {}, false],
     [ENDED, {}, false],
   ])('%s %j → %s', (gamePhase, rest, expected) => {
@@ -529,6 +531,22 @@ describe('rescheduleRespawnClocksAsync', () => {
 
     await vi.advanceTimersByTimeAsync(10);
     expect(await reentered(robotId)).toBe(true);
+  });
+
+  it('picks up the clock on the choice of an option card', async () => {
+    const lose = vi.spyOn(GameState, 'loseOptionAsync').mockResolvedValue();
+    const robotId = await choosing(TEN_LEFT, {
+      respawnPhase: GameState.RESPAWN_PHASE.CHOOSE_OPTION,
+      selectOptions: [],
+    });
+    await Players.updateAsync(robotId, { $set: { optionCards: { extra_memory: true } } });
+
+    await rescheduleRespawnClocksAsync();
+
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(lose).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(lose).toHaveBeenCalledTimes(1);
   });
 
   it('leaves every game without a running respawn clock alone', async () => {

@@ -2651,3 +2651,250 @@ describe('the deal seats a guest the owner let in', () => {
     });
   });
 });
+
+// Rules p.10: a destroyed robot loses one option card of its player's choice. The choice comes
+// first in its reentry, on a clock of its own.
+describe('the option card a destroyed robot owes', () => {
+  const { CHOOSE_OPTION, CHOOSE_POSITION, CHOOSE_DIRECTION } = GameState.RESPAWN_PHASE;
+  const ARCHIVE = { x: 2, y: 2 };
+  const PARKED = { x: 5, y: 6 };
+  const CLOCK_MS = RESPAWN_SECONDS * 1000;
+
+  // In the respawn queue with two cards, as its death left it.
+  async function owing(robotFields = {}, { squatter = false } = {}) {
+    stubBoard();
+    const game = await insertGame({ gamePhase: GameState.PHASE.RESPAWN, respawnPlayerId: null });
+    await insertDeck(game._id);
+    const robot = await insertPlayer(game._id, {
+      needsRespawn: true,
+      lives: 2,
+      damage: 2,
+      start: ARCHIVE,
+      position: PARKED,
+      optionCards: { extra_memory: true, ramming_gear: true },
+      owesOptionCard: true,
+      ...robotFields,
+    });
+    if (squatter) await insertPlayer(game._id, { userId: 'user_2', position: ARCHIVE });
+    await Games.updateAsync(game._id, { $set: { waitingForRespawn: [robot._id] } });
+    return { gameId: game._id, robotId: robot._id };
+  }
+
+  const gameOf = ({ gameId }) => Games.findOneAsync(gameId);
+  const robotOf = ({ robotId }) => Players.findOneAsync(robotId);
+  const pileOf = async ({ gameId }) => (await Decks.findOneAsync({ gameId })).discardedOptionCards;
+  const chatOf = async ({ gameId }) =>
+    (await Chat.find({ gameId }).fetchAsync()).map((line) => line.message);
+
+  // Bounded: every offer starts a clock.
+  async function settle(promise, ms = 1000) {
+    await vi.advanceTimersByTimeAsync(ms);
+    await promise;
+  }
+  const pick = ({ gameId }) => settle(GameState.nextGamePhaseAsync(gameId));
+  const answer = async (entry, name) =>
+    settle(
+      GameState.loseOptionAsync(await gameOf(entry), await robotOf(entry), name, {
+        restartClock: true,
+      })
+    );
+  // Only the first dispatch is the test's; the next is the turn going on after the reentry.
+  async function pickAndStopAfterReentry(entry) {
+    await pick(entry);
+    return vi.spyOn(GameState, 'nextGamePhaseAsync').mockResolvedValue();
+  }
+
+  it('is asked for before the robot leaves the parking row', async () => {
+    const entry = await owing();
+
+    await pick(entry);
+
+    expect(await gameOf(entry)).toMatchObject({
+      respawnPhase: CHOOSE_OPTION,
+      respawnPlayerId: entry.robotId,
+      respawnUserId: 'user_1',
+      selectOptions: [],
+      respawnClockAt: expect.any(Date),
+    });
+    expect((await robotOf(entry)).position).toEqual(PARKED);
+  });
+
+  it('is lost, the other is kept, and the direction gets a clock of its own', async () => {
+    const entry = await owing();
+    await pickAndStopAfterReentry(entry);
+    const cardClock = (await gameOf(entry)).respawnClockAt;
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    await answer(entry, 'extra_memory');
+
+    expect(await robotOf(entry)).toMatchObject({
+      optionCards: { ramming_gear: true },
+      owesOptionCard: false,
+      position: ARCHIVE,
+      needsRespawn: true,
+    });
+    expect(await pileOf(entry)).toEqual(['extra_memory']);
+    expect(await chatOf(entry)).toEqual(['bot discarded option card Extra Memory']);
+    const game = await gameOf(entry);
+    expect(game.respawnPhase).toBe(CHOOSE_DIRECTION);
+    expect(game.selectOptions).toHaveLength(4);
+    expect(game.respawnClockAt.getTime()).toBeGreaterThan(cardClock.getTime() + 10_000);
+
+    // Past the end of the card's clock, whose timeout is still pending, and before its own.
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect((await robotOf(entry)).needsRespawn).toBe(true);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect((await robotOf(entry)).needsRespawn).toBe(false);
+  });
+
+  it('is picked by the server when the clock runs out, and the robot placed at once', async () => {
+    const entry = await owing();
+    await pickAndStopAfterReentry(entry);
+
+    // The offer landed 250 ms into the second that `pick` waited.
+    await vi.advanceTimersByTimeAsync(CLOCK_MS - 751);
+    expect((await robotOf(entry)).owesOptionCard).toBe(true);
+    await vi.advanceTimersByTimeAsync(1 + 1000);
+
+    const robot = await robotOf(entry);
+    expect(robot).toMatchObject({ position: ARCHIVE, needsRespawn: false, owesOptionCard: false });
+    const kept = Object.keys(robot.optionCards);
+    expect(kept).toHaveLength(1);
+    expect([...kept, ...(await pileOf(entry))].sort()).toEqual(['extra_memory', 'ramming_gear']);
+    expect(await chatOf(entry)).toEqual([
+      expect.stringMatching(/^bot discarded option card /),
+      'bot ran out of time and was placed at (2,2), facing up',
+    ]);
+  });
+
+  it('is asked for before the square and the direction when the archive is taken', async () => {
+    const entry = await owing({}, { squatter: true });
+    await pickAndStopAfterReentry(entry);
+    expect((await gameOf(entry)).respawnPhase).toBe(CHOOSE_OPTION);
+
+    await answer(entry, 'extra_memory');
+
+    const game = await gameOf(entry);
+    expect(game.respawnPhase).toBe(CHOOSE_POSITION);
+    expect(game.selectOptions[0]).toEqual({ x: 2, y: 1 });
+    expect((await robotOf(entry)).position).toEqual(PARKED);
+
+    await settle(GameState.respawnAtAsync(game, await robotOf(entry), 2, 1));
+    expect((await gameOf(entry)).respawnPhase).toBe(CHOOSE_DIRECTION);
+    expect((await robotOf(entry)).position).toEqual({ x: 2, y: 1 });
+  });
+
+  it.each([
+    ['given up', 'superior_archive'],
+    ['kept', 'extra_memory'],
+  ])('leaves the damage at 0 with superior_archive %s', async (_, name) => {
+    const entry = await owing({
+      damage: 0,
+      optionCards: { extra_memory: true, superior_archive: true },
+    });
+    await pickAndStopAfterReentry(entry);
+
+    await answer(entry, name);
+
+    expect((await robotOf(entry)).damage).toBe(0);
+  });
+
+  it.each([
+    ['clears the wear of a coat that is given up', 'ablative_coat', null],
+    ['keeps the wear of a coat that is kept', 'extra_memory', 2],
+  ])('%s', async (_, name, ablativeCoat) => {
+    const entry = await owing({
+      ablativeCoat: 2,
+      optionCards: { extra_memory: true, ablative_coat: true },
+    });
+    await pickAndStopAfterReentry(entry);
+
+    await answer(entry, name);
+
+    expect((await robotOf(entry)).ablativeCoat).toBe(ablativeCoat);
+  });
+
+  it('is asked of each robot in the queue in turn', async () => {
+    const first = await owing();
+    const { _id: secondId } = await insertPlayer(first.gameId, {
+      name: 'second',
+      userId: 'user_2',
+      needsRespawn: true,
+      lives: 2,
+      start: { x: 4, y: 4 },
+      position: { x: 4, y: 6 },
+      optionCards: { extra_memory: true, ramming_gear: true },
+      owesOptionCard: true,
+    });
+    // Popped from the end.
+    await Games.updateAsync(first.gameId, {
+      $set: { waitingForRespawn: [secondId, first.robotId] },
+    });
+    await pick(first);
+    await answer(first, 'extra_memory');
+
+    await settle(GameState.faceAsync(await gameOf(first), await robotOf(first), GameLogic.LEFT));
+
+    expect(await gameOf(first)).toMatchObject({
+      respawnPhase: CHOOSE_OPTION,
+      respawnPlayerId: secondId,
+      respawnUserId: 'user_2',
+    });
+    // Moved up in the row, and nothing else about it changed.
+    expect(await Players.findOneAsync(secondId)).toMatchObject({
+      position: PARKED,
+      optionCards: { extra_memory: true, ramming_gear: true },
+      owesOptionCard: true,
+    });
+  });
+
+  // The two answers can name different cards, so the second to land must not take its own too.
+  describe('answered by the player and the clock together', () => {
+    it.each([
+      ['the player', 'extra_memory', 'ramming_gear'],
+      ['the clock', 'ramming_gear', 'extra_memory'],
+    ])('loses one card when %s is first', async (_, won, late) => {
+      const entry = await owing();
+      await pickAndStopAfterReentry(entry);
+      const [game, robot] = [await gameOf(entry), await robotOf(entry)];
+
+      await settle(GameState.loseOptionAsync(game, robot, won));
+      const after = await gameOf(entry);
+      await settle(GameState.loseOptionAsync(game, robot, late));
+
+      expect((await robotOf(entry)).optionCards).toEqual({ [late]: true });
+      expect(await pileOf(entry)).toEqual([won]);
+      expect((await gameOf(entry)).step).toBe(after.step);
+    });
+
+    it('loses one card when the two run side by side', async () => {
+      const entry = await owing();
+      await pickAndStopAfterReentry(entry);
+      const [game, robot] = [await gameOf(entry), await robotOf(entry)];
+
+      await settle(
+        Promise.all([
+          GameState.loseOptionAsync(game, robot, 'extra_memory', { restartClock: true }),
+          GameState.autoRespawnIfTimedOutAsync(entry.gameId, game.respawnClockAt),
+        ])
+      );
+
+      expect(Object.keys((await robotOf(entry)).optionCards)).toHaveLength(1);
+      expect(await pileOf(entry)).toHaveLength(1);
+    });
+
+    // A late answer carries the robot as it was: parked, and with both cards.
+    it('leaves a robot that has reentered alone', async () => {
+      const entry = await owing();
+      await pickAndStopAfterReentry(entry);
+      const [game, robot] = [await gameOf(entry), await robotOf(entry)];
+      await answer(entry, 'extra_memory');
+      await GameState.faceAsync(await gameOf(entry), await robotOf(entry), GameLogic.LEFT);
+      const reentered = await robotOf(entry);
+
+      await settle(GameState.loseOptionAsync(game, robot, 'ramming_gear'));
+
+      expect(await robotOf(entry)).toEqual(reentered);
+    });
+  });
+});

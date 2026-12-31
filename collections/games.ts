@@ -361,7 +361,8 @@ const schema = {
   // When the clock on that robot's choices started; null while none runs. One clock for the
   // square and the direction together. See `autoRespawnIfTimedOutAsync` in both/gamestate.ts.
   respawnClockAt: AnyOf(Date, Null),
-  // Respawn tiles offered to the player. `dir` only in the choose-direction round.
+  // Respawn tiles offered to the player. `dir` only in the choose-direction round; empty while
+  // the player picks the option card to lose.
   selectOptions: AnyOf([{ x: Number, y: Number, dir: Optional(Number) }], Null),
   // The card currently being announced, one at a time as a register plays.
   announceCard: AnyOf({ cardId: Number, playerId: String }, Null),

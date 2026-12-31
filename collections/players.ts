@@ -277,11 +277,14 @@ export class Player {
     }
   }
   async discardOptionCardAsync(name: string) {
-    const game = await this.gameAsync();
-    const gameId = game._id;
     delete this.optionCards[name];
     // The wear is the card's, not the robot's: it goes when the coat goes, and only then.
     if (name === 'ablative_coat') this.ablativeCoat = null;
+    await this.optionCardToPileAsync(name);
+  }
+  // The deck's side of a discard and its chat line, for a card already off the robot.
+  async optionCardToPileAsync(name: string) {
+    const gameId = this.gameId;
     // A name the catalogue no longer has must not go back into the pile — it would only be
     // dealt again as a card nothing can describe — so drop it and leave the pile alone.
     if (!CardLogic.isOptionCard(name)) {
@@ -348,6 +351,9 @@ const schema = {
   playedCardsCnt: Optional(Number),
   // How far this player's laser reached, for drawing the beam.
   shotDistance: Optional(Number),
+  // True from a death with two option cards or more until one is lost, in the reentry. The loss
+  // selects on it, so the player and the clock answering together cannot take two.
+  owesOptionCard: Optional(Boolean),
   // What this robot did and suffered in this game, for the site's stats. On this row because the
   // segment snapshot restores it, so a replayed turn is not counted twice. Absent on a seat from
   // before the counters: not zero. Null is a counter nobody kept.

@@ -111,13 +111,14 @@ function expectTimedTurnEnd(state) {
 // One robot steps into a pit in register 1 and sits out the rest of the turn while the
 // other keeps moving. Repairs hand over to the respawn phase: the dead robot is put back on
 // its start square and the turn ends waiting for its owner to choose a direction.
-async function seedDeathTurn() {
+async function seedDeathTurn(robotFields = {}) {
   const board = stubBoard();
   board.getTile(2, 1).type = Tile.VOID;
   const game = await seedGame();
   const a = await seedRobot(game._id, 'a', {
     position: { x: 1, y: 1 },
     direction: GameLogic.RIGHT,
+    ...robotFields,
   });
   const b = await seedRobot(game._id, 'b', {
     position: { x: 0, y: 4 },
@@ -175,6 +176,37 @@ function expectDeathTurnAnswered(state) {
   });
 }
 
+// The same death with two option cards in hand: the robot stays parked and owes one of them,
+// and the turn ends waiting for its owner to pick it.
+const seedOwingTurn = () =>
+  seedDeathTurn({ optionCards: { extra_memory: true, ramming_gear: true } });
+
+function expectOwingTurnEnd(state) {
+  expect(state.games[0]).toMatchObject({
+    gamePhase: GameState.PHASE.RESPAWN,
+    respawnPhase: GameState.RESPAWN_PHASE.CHOOSE_OPTION,
+    respawnUserId: 'a',
+    respawnClockArmed: true,
+    selectOptions: [],
+  });
+  expect(state.players[0]).toMatchObject({
+    lives: 2,
+    needsRespawn: true,
+    position: { x: 5, y: 6 },
+    optionCards: { extra_memory: true, ramming_gear: true },
+    owesOptionCard: true,
+  });
+  expect(state.deck[0].discardedOptionCards).toEqual([]);
+}
+
+// As `expectDeathTurnAnswered`, and the server picked the card too.
+function expectOwingTurnAnswered(state) {
+  expectDeathTurnAnswered(state);
+  expect(state.players[0].owesOptionCard).toBe(false);
+  expect(Object.keys(state.players[0].optionCards)).toHaveLength(1);
+  expect(state.deck[0].discardedOptionCards).toHaveLength(1);
+}
+
 // The fourth column names the reference's write index the crash points start at. The fifth
 // is the end state of a crash after the last write, where that is not the reference's.
 const SCENARIOS = [
@@ -185,6 +217,13 @@ const SCENARIOS = [
     expectDeathTurnEnd,
     'firstWrite',
     expectDeathTurnAnswered,
+  ],
+  [
+    'a turn with a death that leaves an option card owed',
+    seedOwingTurn,
+    expectOwingTurnEnd,
+    'firstWrite',
+    expectOwingTurnAnswered,
   ],
   [
     'a full turn of a timed game, crashed inside the deal that starts its clock',
@@ -332,6 +371,65 @@ describe.each(SCENARIOS)('%s', (_name, seed, expectEnd, crashFrom, expectAfterLa
 
     expect(await finalState()).toEqual(reference.state);
   });
+});
+
+// The player's pick, killed at each of its writes. Whatever is left, the sweep finishes: one card
+// is gone and never two, and the robot is back in the race with the next round dealt.
+describe('a crash inside the choice of the option card to lose', () => {
+  async function seedChoice() {
+    const gameId = await seedOwingTurn();
+    await drive(() => GameState.nextGamePhaseAsync(gameId));
+    return gameId;
+  }
+  async function lose(gameId) {
+    const game = await Games.findOneAsync(gameId);
+    const robot = await Players.findOneAsync(game.respawnPlayerId);
+    return GameState.loseOptionAsync(game, robot, 'ramming_gear', { restartClock: true });
+  }
+
+  it.each(['before', 'after'])(
+    'loses one card, crashed %s any write',
+    async (when) => {
+      let gameId = await reseed(seedChoice);
+      const firstWrite = writeCount() + 1;
+      await drive(() => lose(gameId));
+      const lastWrite = writeCount();
+      expect(lastWrite - firstWrite).toBeGreaterThan(3);
+
+      for (let index = firstWrite; index <= lastWrite; index++) {
+        const label = `crash ${when} write #${index - firstWrite + 1}`;
+        gameId = await reseed(seedChoice);
+        crashAtWrite(index, when);
+        const outcome = await drive(() => lose(gameId).catch((err) => err));
+        crashAtWrite(null);
+        expect(outcome, label).toBeInstanceOf(SimulatedCrash);
+        // The clocks died with the process.
+        vi.clearAllTimers();
+
+        vi.setSystemTime(Date.now() + STALL_MS + 1000);
+        const replays = await resumeStalledTurnsAsync();
+        await drive(() => Promise.all(replays));
+        // A direction offered with a new clock, and the deal after it.
+        await vi.advanceTimersByTimeAsync(20_000);
+
+        const { games, players, deck } = await finalState();
+        expect(games[0].gamePhase, label).toBe(GameState.PHASE.PROGRAM);
+        expect(players[0], label).toMatchObject({
+          needsRespawn: false,
+          owesOptionCard: false,
+          position: { x: 1, y: 1 },
+        });
+        const kept = Object.keys(players[0].optionCards);
+        expect(kept, label).toHaveLength(1);
+        // Accepted: a crash between the loss and the pile leaves the card out of the game.
+        const pile = deck[0].discardedOptionCards;
+        const between = index === firstWrite + (when === 'after' ? 0 : 1);
+        expect(pile, label).toHaveLength(between ? 0 : 1);
+        expect(pile, label).not.toContain(kept[0]);
+      }
+    },
+    CRASH_TEST_MS
+  );
 });
 
 // A guest the owner let in is seated first thing in the deal, after the claim that took the

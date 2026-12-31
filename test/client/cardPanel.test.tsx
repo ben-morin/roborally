@@ -11,6 +11,10 @@ vi.mock('../../client/helper/modalDialogs.ts', () => ({
   modalAlert: vi.fn(),
   modalConfirm: vi.fn(async () => true),
 }));
+vi.mock('../../both/methods/games.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../both/methods/games.ts')>()),
+  loseOptionCard: vi.fn(async () => undefined),
+}));
 
 import { CardPanel } from '../../client/views/cards/CardPanel.tsx';
 import { modalAlert, modalConfirm } from '../../client/helper/modalDialogs.ts';
@@ -18,6 +22,7 @@ import { CardLogic } from '../../both/cardlogic.ts';
 import { RESPAWN_SECONDS } from '../../both/clock.ts';
 import { GameLogic } from '../../both/gamelogic.ts';
 import { GameState } from '../../both/gamestate.ts';
+import { loseOptionCard } from '../../both/methods/games.ts';
 import { Cards } from '../../collections/cards.ts';
 import { Games } from '../../collections/games.ts';
 import {
@@ -175,6 +180,7 @@ describe('the heading', () => {
 
   describe('during respawn', () => {
     it.each([
+      [GameState.RESPAWN_PHASE.CHOOSE_OPTION, 'Choose card'],
       [GameState.RESPAWN_PHASE.CHOOSE_POSITION, 'Choose POS'],
       [GameState.RESPAWN_PHASE.CHOOSE_DIRECTION, 'Choose DIR'],
     ])('prompts the respawning player: %s', async (respawnPhase, label) => {
@@ -187,19 +193,22 @@ describe('the heading', () => {
       expect(heading()).toHaveTextContent(label);
     });
 
-    it('tells everyone else to wait', async () => {
-      await seat({
-        game: {
-          gamePhase: GameState.PHASE.RESPAWN,
-          respawnPhase: GameState.RESPAWN_PHASE.CHOOSE_POSITION,
-          respawnUserId: 'someone-else',
-        },
-      });
+    it.each([GameState.RESPAWN_PHASE.CHOOSE_OPTION, GameState.RESPAWN_PHASE.CHOOSE_POSITION])(
+      'tells everyone else to wait: %s',
+      async (respawnPhase) => {
+        await seat({
+          game: {
+            gamePhase: GameState.PHASE.RESPAWN,
+            respawnPhase,
+            respawnUserId: 'someone-else',
+          },
+        });
 
-      renderAt(<CardPanel />);
+        renderAt(<CardPanel />);
 
-      expect(heading()).toHaveTextContent('Bots reentering');
-    });
+        expect(heading()).toHaveTextContent('Bots reentering');
+      }
+    );
   });
 });
 
@@ -769,6 +778,106 @@ describe('the respawn countdown', () => {
 
     expect(timerPill()).not.toBeInTheDocument();
     expect(call).not.toHaveBeenCalled();
+  });
+});
+
+// The box in place of the option card chips, while a destroyed robot owes one of them.
+describe('the choice of the option card to lose', () => {
+  const picking = (overrides: Overrides = {}) => ({
+    gamePhase: GameState.PHASE.RESPAWN,
+    respawnPhase: GameState.RESPAWN_PHASE.CHOOSE_OPTION,
+    respawnPlayerId: 'p1',
+    respawnUserId: 'me',
+    selectOptions: [],
+    respawnClockAt: new Date(),
+    ...overrides,
+  });
+  const player = { optionCards: { extra_memory: true, ramming_gear: true } };
+  const box = () => screen.queryByRole('group', { name: /Choose the option card it loses/ });
+  const cardButton = (name: string) => screen.getByRole('button', { name });
+  const scrollIntoView = vi.fn();
+
+  beforeEach(() => {
+    // jsdom has no layout, and no scrollIntoView.
+    Element.prototype.scrollIntoView = scrollIntoView;
+  });
+
+  it('offers every card with its description, in place of the chips, and comes into view', async () => {
+    await seat({ game: picking(), player });
+
+    renderAt(<CardPanel />);
+
+    expect(box()).toHaveTextContent('Your robot was destroyed. Choose the option card it loses.');
+    for (const name of ['extra_memory', 'ramming_gear']) {
+      expect(cardButton(CardLogic.getOptionTitle(name))).toHaveAccessibleDescription(
+        CardLogic.getOptionDesc(name)
+      );
+    }
+    expect(screen.queryByText('Option cards')).not.toBeInTheDocument();
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['takes the page back up to the board after the choice', 200, 1],
+    ['leaves the page alone when the box was in view already', 0, 0],
+  ])('%s', async (_, scrolledTo, returns) => {
+    await seat({ game: picking(), player });
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    const scrollY = vi.spyOn(window, 'scrollY', 'get').mockReturnValue(0);
+    scrollIntoView.mockImplementationOnce(() => scrollY.mockReturnValue(scrolledTo));
+    const { unmount } = renderAt(<CardPanel />);
+    expect(scrollTo).not.toHaveBeenCalled();
+
+    unmount();
+
+    expect(scrollTo).toHaveBeenCalledTimes(returns);
+    if (returns) expect(scrollTo).toHaveBeenCalledWith(0, 0);
+    scrollTo.mockRestore();
+    scrollY.mockRestore();
+  });
+
+  it('sends the card, once for a double click', async () => {
+    const { game } = await seat({ game: picking(), player });
+    renderAt(<CardPanel />);
+
+    const button = cardButton('Ramming Gear');
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await act(async () => {});
+
+    expect(loseOptionCard).toHaveBeenCalledTimes(1);
+    expect(loseOptionCard).toHaveBeenCalledWith({ gameId: game._id, name: 'ramming_gear' });
+  });
+
+  it.each([
+    // The clock answered first: nothing went wrong, so nothing to tell.
+    [409, 0],
+    [400, 1],
+  ])('after a refusal with a %i shows %i dialogs', async (error, dialogs) => {
+    vi.mocked(loseOptionCard).mockRejectedValueOnce(new Meteor.Error(error, 'No.'));
+    await seat({ game: picking(), player });
+    renderAt(<CardPanel />);
+
+    fireEvent.click(cardButton('Ramming Gear'));
+    await act(async () => {});
+
+    expect(modalAlert).toHaveBeenCalledTimes(dialogs);
+    expect(cardButton('Ramming Gear')).toBeEnabled();
+  });
+
+  it.each([
+    ['another player’s choice', { respawnUserId: 'someone-else' }],
+    ['the choice of a direction', { respawnPhase: GameState.RESPAWN_PHASE.CHOOSE_DIRECTION }],
+    ['a choice not yet offered', { selectOptions: null }],
+    // `respawnPhase` stays on the game after the reentry.
+    ['a game that has moved on', { gamePhase: GameState.PHASE.PLAY }],
+  ])('shows the chips and no box during %s', async (_, overrides) => {
+    await seat({ game: picking(overrides), player });
+
+    renderAt(<CardPanel />);
+
+    expect(box()).not.toBeInTheDocument();
+    expect(screen.getByText('Option cards')).toBeInTheDocument();
   });
 });
 
