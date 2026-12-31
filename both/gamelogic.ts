@@ -2,6 +2,7 @@ import { Cards } from '../collections/cards.ts';
 import { Decks } from '../collections/deck.ts';
 import { Games } from '../collections/games.ts';
 import { Players, type Player } from '../collections/players.ts';
+import type { Board } from './board.ts';
 import { CardLogic } from './cardlogic.ts';
 import { Tile } from './tile.ts';
 
@@ -9,10 +10,12 @@ import { Tile } from './tile.ts';
 // the death happened inside a push chain — `tryToMovePlayer` says why.
 type Cleanup = () => Promise<void>;
 
-// The robot whose card moves the others, and those it has pushed with this card already.
+// The robot whose card moves the others, those it has pushed with this card already, and those
+// that ramming gear has hit without moving them.
 interface Push {
   by: Player;
   pushed: Set<string>;
+  bumped: Set<string>;
 }
 
 // One would-be roller move. `rotate` and `step` are only on a move that is actually
@@ -97,7 +100,7 @@ async function playCard(player: Player, card: number) {
       let prevMovingSet: Set<string> | null = null;
       let priorBatchTiles = 0;
       let prevStepDied = false;
-      const push: Push = { by: player, pushed: new Set() };
+      const push: Push = { by: player, pushed: new Set(), bumped: new Set() };
       for (let j = 0; j < totalSteps; j++) {
         const players = await Players.find({ gameId: player.gameId }).fetchAsync();
         const movingSet = await predictMovingSet(players, player, direction);
@@ -209,6 +212,8 @@ async function executeLasers(players: Player[]) {
     }
   }
   for (const victim of victims) {
+    // Destroyed by an earlier hit: the damage it comes back with is set already.
+    if (victim.needsRespawn) continue;
     victim.count('hitsTaken');
     await victim.addDamageAsync(1);
     await checkRespawnsAndUpdateDb(victim);
@@ -350,12 +355,14 @@ async function tryToMovePlayer(
       const pushedPlayer = isPlayerOnTile(players, p.position.x + step.x, p.position.y + step.y);
       if (pushedPlayer !== null) {
         console.log(`trying to push player ${pushedPlayer.name}`);
-        if (p.hasOptionCard('ramming_gear')) {
-          pushedPlayer.count('hitsTaken');
-          await pushedPlayer.addDamageAsync(1);
+        // Only on its owner's own card, not when another robot or a board pusher shoves the owner.
+        if (push?.by._id === p._id && p.hasOptionCard('ramming_gear')) {
+          await ramAsync(p, pushedPlayer, movingChain(board, players, pushedPlayer, step), {
+            cleanups,
+            bumped: push.bumped,
+          });
         }
         makeMove = await tryToMovePlayer(players, pushedPlayer, step, cleanups, push);
-        if (makeMove && p.hasOptionCard('ramming_gear')) p.count('hitsGiven');
       }
       if (makeMove) {
         console.log(
@@ -379,6 +386,28 @@ async function tryToMovePlayer(
     }
   }
   return false;
+}
+
+// The card says "pushes or bumps into", so a robot that cannot move is hit too, but once per
+// card: a blocked robot stands still for the rest of it. A robot that does move is saved by its
+// own move, and the rammer by the move after that; a blocked push saves neither.
+async function ramAsync(
+  rammer: Player,
+  robot: Player,
+  chain: Set<string>,
+  { cleanups, bumped }: { cleanups: Cleanup[]; bumped: Set<string> }
+) {
+  const blocked = chain.size === 0;
+  if (blocked) {
+    if (bumped.has(robot._id)) return;
+    bumped.add(robot._id);
+  }
+  rammer.count('hitsGiven');
+  robot.count('hitsTaken');
+  await robot.addDamageAsync(1);
+  if (!blocked) return;
+  await rammer.saveAsync();
+  await checkRespawnsAndUpdateDb(robot, cleanups);
 }
 
 function countPush({ by, pushed }: Push, robot: Player) {
@@ -472,9 +501,17 @@ function stepVector(player: Player, direction: number) {
 // boundaries for animation purposes. Pure: does not mutate state.
 async function predictMovingSet(players: Player[], player: Player, direction: number) {
   const step = stepVector(player, direction);
+  if (step.x === 0 && step.y === 0) return new Set<string>();
+  return movingChain(await player.boardAsync(), players, player, step);
+}
+
+function movingChain(
+  board: Board,
+  players: Player[],
+  player: Player,
+  step: { x: number; y: number }
+) {
   const set = new Set<string>();
-  if (step.x === 0 && step.y === 0) return set;
-  const board = await player.boardAsync();
   let p = player;
   // bounded by player count; each pushed player is added once
   for (let guard = 0; guard <= players.length; guard++) {

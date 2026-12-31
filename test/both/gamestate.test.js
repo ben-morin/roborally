@@ -111,6 +111,32 @@ describe('nextGamePhaseAsync: IDLE -> DEAL', () => {
     expect(messages).toContain('bot is powered down this turn');
   });
 
+  // Staying down leaves `optionalInstantPowerDown` set, which would offer the choice again and
+  // let the robot power up with its damage, the card spent for nothing.
+  it('circuit_breaker powers down a robot that chose to stay down last turn', async () => {
+    stubBoard();
+    const game = await insertGame({ gamePhase: GameState.PHASE.IDLE });
+    const player = await insertPlayer(game._id, {
+      damage: 3,
+      powerState: GameLogic.OFF,
+      optionalInstantPowerDown: true,
+      optionCards: { circuit_breaker: true },
+    });
+    await insertCards(player._id, game._id);
+    await insertDeck(game._id, { cards: [1, 2, 3] });
+    guardRecursion('nextGamePhaseAsync');
+
+    const p = GameState.nextGamePhaseAsync(game._id);
+    await vi.runAllTimersAsync();
+    await p;
+
+    expect(await Players.findOneAsync(player._id)).toMatchObject({
+      powerState: GameLogic.OFF,
+      submitted: true,
+      damage: 0,
+    });
+  });
+
   it('a player who announced power-down goes OFF, auto-submits with 0 damage, and is dealt no cards', async () => {
     stubBoard();
     const game = await insertGame({ gamePhase: GameState.PHASE.IDLE });

@@ -800,6 +800,83 @@ describe('executeRepairs', () => {
   });
 });
 
+describe('a volley and an ablative coat', () => {
+  const coat = (used) => ({ optionCards: { ablative_coat: true }, ablativeCoat: used });
+  const setUp = async (...robots) => {
+    const game = await insertGame();
+    const inserted = [];
+    for (const robot of robots) {
+      const player = await insertPlayer(game._id, { tally: newTally(), ...robot });
+      await insertCards(player._id, game._id);
+      inserted.push(player);
+    }
+    await insertDeck(game._id);
+    return inserted;
+  };
+  const play = async (promise) => {
+    await vi.runAllTimersAsync();
+    await promise;
+  };
+  const row = (player) => Players.findOneAsync(player._id);
+
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it.each([
+    ['2', {}, 2],
+    ['0 with superior_archive', { optionCards: { superior_archive: true } }, 0],
+  ])('leaves a robot destroyed by its first hit at damage %s', async (_, extra, damage) => {
+    stubBoard();
+    const shooter = { position: { x: 0, y: 1 }, direction: GameLogic.RIGHT };
+    const [a, b] = await setUp(
+      { ...shooter, optionCards: { 'double-barreled_laser': true } },
+      { position: { x: 3, y: 1 }, direction: GameLogic.UP, damage: 9, ...extra }
+    );
+
+    await play(GameLogic.executeLasers([a, b]));
+
+    const { lives, tally, ...victim } = await row(b);
+    expect(lives).toBe(2);
+    expect(victim.damage).toBe(damage);
+    expect(tally).toMatchObject({ hitsTaken: 1, shotDown: 1 });
+  });
+
+  it.each([
+    ['a new coat soaks up a double laser whole', null, 2, { damage: 0, ablativeCoat: 2 }],
+    ['the last of a coat takes its share, and the robot the rest', 2, 2, { damage: 1 }],
+    ['a new coat stops 3 of 4', null, 4, { damage: 1 }],
+  ])('%s', async (_, used, strength, expected) => {
+    const board = stubBoard();
+    board.getTile(1, 1).damage = strength;
+    const [a] = await setUp({ position: { x: 1, y: 1 }, direction: GameLogic.UP, ...coat(used) });
+
+    await play(GameLogic.executeLasers([a]));
+
+    const doc = await row(a);
+    expect(doc).toMatchObject(expected);
+    if (expected.damage > 0) {
+      expect(doc.ablativeCoat).toBeNull();
+      expect(doc.optionCards).toEqual({});
+      const deck = await Decks.findOneAsync({ gameId: a.gameId });
+      expect(deck.discardedOptionCards).toEqual(['ablative_coat']);
+    }
+  });
+
+  it('loses the wear of the coat with the coat, when the robot is destroyed', async () => {
+    const board = stubBoard();
+    board.getTile(2, 1).type = Tile.VOID;
+    const [a] = await setUp({
+      position: { x: 1, y: 1 },
+      direction: GameLogic.RIGHT,
+      ...coat(2),
+    });
+
+    await play(GameLogic.playCard(a, CARD.STEP_FORWARD));
+
+    expect(await row(a)).toMatchObject({ lives: 2, optionCards: {}, ablativeCoat: null });
+  });
+});
+
 describe('the counters for the stats', () => {
   const setUp = async (...robots) => {
     const game = await insertGame();
@@ -941,6 +1018,107 @@ describe('the counters for the stats', () => {
 
     expect(await counted(a)).toEqual({ pushes: 1, hitsGiven: 1 });
     expect(await counted(b)).toEqual({ hitsTaken: 1, timesPushed: 1 });
+  });
+
+  describe('ramming gear on a robot that somebody else moves', () => {
+    const gear = { optionCards: { ramming_gear: true } };
+
+    it.each([
+      ['pushed along', false],
+      ['held by a wall', true],
+    ])('does nothing in the middle of a push, %s', async (_, wall) => {
+      const board = stubBoard(9, 6);
+      if (wall) board.addWall(3, 1, 'right');
+      const robots = await setUp(at(1, 1), at(2, 1, gear), at(3, 1));
+
+      await play(GameLogic.playCard(robots[0], CARD.STEP_FORWARD));
+
+      const rows = await Promise.all(robots.map(row));
+      expect(rows.map(({ position }) => position.x)).toEqual(wall ? [1, 2, 3] : [2, 3, 4]);
+      expect(rows.map(({ damage }) => damage)).toEqual([0, 0, 0]);
+    });
+
+    it("does nothing when the board's pusher shoves it into a robot", async () => {
+      const board = stubBoard();
+      Object.assign(board.getTile(1, 1), {
+        type: Tile.PUSHER,
+        move: { x: 1, y: 0 },
+        pusher_type: 1,
+      });
+      const [a, b] = await setUp(at(1, 1, gear), at(2, 1));
+
+      await play(GameLogic.executePushers([await row(a), await row(b)]));
+
+      expect((await row(b)).position).toEqual({ x: 3, y: 1 });
+      expect((await row(b)).damage).toBe(0);
+    });
+  });
+
+  describe('ramming gear, with the push blocked by a wall', () => {
+    const bump = async (card, ahead = {}) => {
+      const board = stubBoard(9, 6);
+      board.addWall(2, 1, 'right');
+      const robots = await setUp(
+        at(1, 1, { optionCards: { ramming_gear: true } }),
+        at(2, 1, ahead)
+      );
+      await play(GameLogic.playCard(robots[0], card));
+      return robots;
+    };
+
+    it.each([
+      ['1', CARD.STEP_FORWARD],
+      ['3', CARD.STEP_FORWARD_3],
+    ])('does 1 damage for a move %s card', async (_, card) => {
+      const [a, b] = await bump(card);
+
+      expect((await row(a)).position).toEqual({ x: 1, y: 1 });
+      expect(await row(b)).toMatchObject({ position: { x: 2, y: 1 }, damage: 1 });
+      expect(await counted(a)).toEqual({ hitsGiven: 1 });
+      expect(await counted(b)).toEqual({ hitsTaken: 1 });
+    });
+
+    it('destroys a robot that has no room for more damage', async () => {
+      const [a, b] = await bump(CARD.STEP_FORWARD, { damage: 9 });
+
+      expect((await row(a)).position).toEqual({ x: 1, y: 1 });
+      expect(await row(b)).toMatchObject({ lives: 2, needsRespawn: true, damage: 2 });
+      expect(await counted(b)).toEqual({ hitsTaken: 1, shotDown: 1 });
+    });
+
+    it('takes one hit from an ablative coat, not one per step', async () => {
+      const [, b] = await bump(CARD.STEP_FORWARD_3, {
+        optionCards: { ablative_coat: true },
+        ablativeCoat: null,
+      });
+
+      expect(await row(b)).toMatchObject({ damage: 0, ablativeCoat: 1 });
+    });
+
+    it('does it to the robot it touches, not to the one behind', async () => {
+      const board = stubBoard(9, 6);
+      board.addWall(3, 1, 'right');
+      const [a, b, c] = await setUp(
+        at(1, 1, { optionCards: { ramming_gear: true } }),
+        at(2, 1),
+        at(3, 1)
+      );
+
+      await play(GameLogic.playCard(a, CARD.STEP_FORWARD));
+
+      expect((await row(b)).damage).toBe(1);
+      expect((await row(c)).damage).toBe(0);
+    });
+
+    it('does nothing through a wall between the two', async () => {
+      const board = stubBoard(9, 6);
+      board.addWall(1, 1, 'right');
+      const [a, b] = await setUp(at(1, 1, { optionCards: { ramming_gear: true } }), at(2, 1));
+
+      await play(GameLogic.playCard(a, CARD.STEP_FORWARD));
+
+      expect((await row(b)).damage).toBe(0);
+    });
   });
 
   it('counts the strength of a board laser, and the robot it destroys', async () => {

@@ -11,6 +11,9 @@ import { Chat } from './chat.ts';
 import { Decks } from './deck.ts';
 import { Games, type Game } from './games.ts';
 
+// The damage an ablative coat takes before it is spent.
+const ABLATIVE_COAT = 3;
+
 // The document's fields and the transform's methods, merged: the interface carries the fields
 // so `this` is typed inside the class, and `Object.create(Player.prototype)` below is what
 // joins the two at runtime — through the prototype, not a constructor. `PlayerDoc` is declared
@@ -195,58 +198,59 @@ export class Player {
   }
   async addDamageAsync(inc: number) {
     console.debug('addDamageAsync');
-    if (this.hasOptionCard('ablative_coat')) {
-      this.ablativeCoat ??= 0;
-      this.ablativeCoat++;
-      if (this.ablativeCoat >= 3) {
-        this.ablativeCoat = null;
-        await this.discardOptionCardAsync('ablative_coat');
-      }
-      await Players.updateAsync(this._id, {
-        $set: {
-          ablativeCoat: this.ablativeCoat,
-          optionCards: this.optionCards,
-        },
-      });
-    } else {
-      const oldLockedCnt = Math.max(
-        0,
-        GameLogic.CARD_SLOTS + this.damage - CardLogic._MAX_NUMBER_OF_CARDS
-      );
-      this.damage += inc;
-      const newLockedCnt = this.lockedCnt();
-      if (this.isPoweredDown() && newLockedCnt > oldLockedCnt) {
-        // powered down robot has no cards, so draw from the deck for slots that
-        // are NEWLY locked by this damage. Already-locked slots keep their card.
-        const game = await this.gameAsync();
-        const deck = await game.getDeckAsync();
-        const chosenCards = await this.getChosenCardsAsync();
-        for (
-          let slot = GameLogic.CARD_SLOTS - newLockedCnt;
-          slot < GameLogic.CARD_SLOTS - oldLockedCnt;
-          slot++
-        ) {
-          const card = deck.cards.shift();
-          // The deck holds more cards than every hand together can, so an empty one is a
-          // bug rather than a state to put `undefined` in a slot for.
-          if (card === undefined) {
-            throw new Error(`Deck exhausted for game ${game._id}`);
-          }
-          this.cards[slot] = card;
-          chosenCards[slot] = card;
+    if (this.hasOptionCard('ablative_coat')) inc -= await this.soakUpAsync(inc);
+    if (inc === 0) return;
+    const oldLockedCnt = Math.max(
+      0,
+      GameLogic.CARD_SLOTS + this.damage - CardLogic._MAX_NUMBER_OF_CARDS
+    );
+    this.damage += inc;
+    const newLockedCnt = this.lockedCnt();
+    if (this.isPoweredDown() && newLockedCnt > oldLockedCnt) {
+      // powered down robot has no cards, so draw from the deck for slots that
+      // are NEWLY locked by this damage. Already-locked slots keep their card.
+      const game = await this.gameAsync();
+      const deck = await game.getDeckAsync();
+      const chosenCards = await this.getChosenCardsAsync();
+      for (
+        let slot = GameLogic.CARD_SLOTS - newLockedCnt;
+        slot < GameLogic.CARD_SLOTS - oldLockedCnt;
+        slot++
+      ) {
+        const card = deck.cards.shift();
+        // The deck holds more cards than every hand together can, so an empty one is a
+        // bug rather than a state to put `undefined` in a slot for.
+        if (card === undefined) {
+          throw new Error(`Deck exhausted for game ${game._id}`);
         }
-        await deck.saveAsync();
-        await this.saveAsync();
-        await Cards.updateAsync(
-          { playerId: this._id },
-          {
-            $set: {
-              chosenCards,
-            },
-          }
-        );
+        this.cards[slot] = card;
+        chosenCards[slot] = card;
       }
+      await deck.saveAsync();
+      await this.saveAsync();
+      await Cards.updateAsync(
+        { playerId: this._id },
+        {
+          $set: {
+            chosenCards,
+          },
+        }
+      );
     }
+  }
+  // How much of the damage the ablative coat takes: what is left of its 3.
+  private async soakUpAsync(damage: number) {
+    const used = this.ablativeCoat ?? 0;
+    const soaked = Math.min(damage, ABLATIVE_COAT - used);
+    this.ablativeCoat = used + soaked;
+    if (this.ablativeCoat >= ABLATIVE_COAT) await this.discardOptionCardAsync('ablative_coat');
+    await Players.updateAsync(this._id, {
+      $set: {
+        ablativeCoat: this.ablativeCoat,
+        optionCards: this.optionCards,
+      },
+    });
+    return soaked;
   }
   async drawOptionCardAsync() {
     const game = await this.gameAsync();
@@ -276,6 +280,8 @@ export class Player {
     const game = await this.gameAsync();
     const gameId = game._id;
     delete this.optionCards[name];
+    // The wear is the card's, not the robot's: it goes when the coat goes, and only then.
+    if (name === 'ablative_coat') this.ablativeCoat = null;
     // A name the catalogue no longer has must not go back into the pile — it would only be
     // dealt again as a card nothing can describe — so drop it and leave the pile alone.
     if (!CardLogic.isOptionCard(name)) {
