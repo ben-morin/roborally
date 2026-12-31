@@ -285,7 +285,10 @@ async function shootRobotLaserAsync(
   let x = player.position.x;
   let y = player.position.y;
   let shotDistance = 0;
-  let highPower = player.hasOptionCard('high-power_laser');
+  // Both cards change the main laser only, never the rear one.
+  const isMain = distanceField === 'shotDistance';
+  const hits = isMain && player.hasOptionCard('double-barreled_laser') ? 2 : 1;
+  let highPower = isMain && player.hasOptionCard('high-power_laser');
   while (board.onBoard(x + step.x, y + step.y) && (board.canMove(x, y, step) || highPower)) {
     if (highPower && !board.canMove(x, y, step)) {
       highPower = false;
@@ -295,7 +298,6 @@ async function shootRobotLaserAsync(
     shotDistance++;
     const victim = isPlayerOnTile(players, x, y);
     if (victim) {
-      const hits = player.hasOptionCard('double-barreled_laser') ? 2 : 1;
       const debugInfo = `Shot: (${player.position.x},${player.position.y}) -> (${x},${y})`;
       shots.push({ victim, by: player, hits, debugInfo });
       player.count('hitsGiven', hits);

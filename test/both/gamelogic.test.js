@@ -738,6 +738,80 @@ describe('executeLasers', () => {
     });
   });
 
+  // It goes through one thing, a wall or a robot, and never a second one.
+  it.each([
+    ['two of three robots in a line', [], [3, 5, 6], [1, 1, 0]],
+    ['the first of two robots behind a wall', [1], [3, 5], [1, 0]],
+    ['the robot before a wall, and not the one behind it', [3], [2, 5], [1, 0]],
+    ['no robot behind two walls', [1, 3], [5], [0]],
+  ])('high-power laser hits %s', async (_, walls, columns, expected) => {
+    const board = stubBoard(9, 6);
+    for (const x of walls) board.addWall(x, 1, 'right');
+    const game = await insertGame();
+    await insertPlayer(game._id, {
+      position: { x: 0, y: 1 },
+      direction: GameLogic.RIGHT,
+      optionCards: { 'high-power_laser': true },
+    });
+    const targets = [];
+    for (const x of columns) {
+      const target = { position: { x, y: 1 }, direction: GameLogic.UP, damage: 0 };
+      targets.push(await insertPlayer(game._id, target));
+    }
+
+    await GameLogic.executeLasers(await Players.find({ gameId: game._id }).fetchAsync());
+
+    const damage = [];
+    for (const { _id } of targets) damage.push((await Players.findOneAsync(_id)).damage);
+    expect(damage).toEqual(expected);
+  });
+
+  // Both cards say "main laser": the rear one is always a plain laser.
+  describe('rear-firing laser beside high-power and double-barreled', () => {
+    const shoot = async (...columns) => {
+      const game = await insertGame();
+      const shooter = await insertPlayer(game._id, {
+        position: { x: 4, y: 1 },
+        direction: GameLogic.RIGHT,
+        optionCards: {
+          'rear-firing_laser': true,
+          'high-power_laser': true,
+          'double-barreled_laser': true,
+        },
+        tally: newTally(),
+      });
+      const targets = [];
+      for (const x of columns) {
+        const target = { position: { x, y: 1 }, direction: GameLogic.UP, damage: 0 };
+        targets.push(await insertPlayer(game._id, target));
+      }
+      await GameLogic.executeLasers(await Players.find({ gameId: game._id }).fetchAsync());
+      const damage = [];
+      for (const { _id } of targets) damage.push((await Players.findOneAsync(_id)).damage);
+      return { damage, shooter: await Players.findOneAsync(shooter._id) };
+    };
+
+    it('goes through a robot with 2 damage each in front, and stops at the first with 1 behind', async () => {
+      stubBoard(9, 6);
+      const { damage, shooter } = await shoot(5, 6, 3, 2);
+
+      expect(damage).toEqual([2, 2, 1, 0]);
+      expect(shooter).toMatchObject({ shotDistance: 2, rearShotDistance: 1 });
+      expect(shooter.tally.hitsGiven).toBe(5);
+    });
+
+    it('goes through a wall in front, and not behind', async () => {
+      const board = stubBoard(9, 6);
+      board.addWall(4, 1, 'right');
+      board.addWall(4, 1, 'left');
+
+      const { damage, shooter } = await shoot(6, 2);
+
+      expect(damage).toEqual([2, 0]);
+      expect(shooter).toMatchObject({ shotDistance: 2, rearShotDistance: 0 });
+    });
+  });
+
   // Its own hit saves the whole row after the shot wrote the length.
   it('keeps the length of the beam of a robot that is shot back', async () => {
     stubBoard();
