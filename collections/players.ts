@@ -188,7 +188,9 @@ export class Player {
   }
 
   lockedCnt() {
-    return Math.max(0, GameLogic.CARD_SLOTS + this.damage - CardLogic._MAX_NUMBER_OF_CARDS);
+    const locked = GameLogic.CARD_SLOTS + this.damage - CardLogic._MAX_NUMBER_OF_CARDS;
+    // Damage that destroys the robot counts past the last slot.
+    return Math.min(GameLogic.CARD_SLOTS, Math.max(0, locked));
   }
   notLockedCnt() {
     return GameLogic.CARD_SLOTS - this.lockedCnt();
@@ -200,10 +202,7 @@ export class Player {
     console.debug('addDamageAsync');
     if (this.hasOptionCard('ablative_coat')) inc -= await this.soakUpAsync(inc);
     if (inc === 0) return;
-    const oldLockedCnt = Math.max(
-      0,
-      GameLogic.CARD_SLOTS + this.damage - CardLogic._MAX_NUMBER_OF_CARDS
-    );
+    const oldLockedCnt = this.lockedCnt();
     this.damage += inc;
     const newLockedCnt = this.lockedCnt();
     if (this.isPoweredDown() && newLockedCnt > oldLockedCnt) {
@@ -223,6 +222,8 @@ export class Player {
         if (card === undefined) {
           throw new Error(`Deck exhausted for game ${game._id}`);
         }
+        // A robot that stayed down can still hold the card of a lock that its repair opened.
+        if (chosenCards[slot] !== CardLogic.EMPTY) deck.cards.push(chosenCards[slot]);
         this.cards[slot] = card;
         chosenCards[slot] = card;
       }
